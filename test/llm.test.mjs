@@ -19,6 +19,10 @@ test("acceptable", () => {
   assert.ok(!acceptable("x".repeat(200), "予算"));
   assert.ok(!acceptable("LINE: <<< 予算 >>>", "予算"));
   assert.ok(!acceptable("", "予算"));
+  const zh = "佐藤提出，年底咨询会增加，希望提前发布";
+  assert.ok(acceptable("Sato suggested that since there will be more year-end consultation meetings, it would be better to release it early.", zh, { tgt: "en" }));
+  assert.ok(!acceptable("x".repeat(300), zh, { tgt: "en" }));
+  assert.ok(!acceptable("x".repeat(110), zh, { tgt: "ja" }));
 });
 
 test("extractJson", () => {

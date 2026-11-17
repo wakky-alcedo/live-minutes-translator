@@ -128,7 +128,7 @@ export function makeProfileTranslator(p) {
       try {
         const { text, truncated } = await once(p, varsFor(p, { ...job, tgt }), job.body.length);
         const line = cleanLine(text, job.body);
-        if (truncated || !acceptable(line, job.body)) throw err("invalid_output");
+        if (truncated || !acceptable(line, job.body, { tgt })) throw err("invalid_output");
         out[tgt] = line;
       } catch (e) { firstErr ||= e; }
     }
@@ -148,7 +148,7 @@ export function makeProfileTranslator(p) {
     const out = {};
     for (const t of job.targets) {
       const line = cleanLine(obj[t], job.body);
-      if (acceptable(line, job.body)) out[t] = line;
+      if (acceptable(line, job.body, { tgt: t })) out[t] = line;
     }
     if (!Object.keys(out).length) throw err("invalid_output");
     return out;

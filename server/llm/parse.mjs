@@ -18,12 +18,16 @@ export function cleanLine(raw, src = "") {
   // surrounding quotes the source did not have
   const q = s.match(/^(["“「『])([\s\S]*)(["”」』])$/);
   if (q && !/^["“「『]/.test(src.trim())) s = q[2].trim();
-  s = s.replace(/ /g, " ").replace(/[​]/g, "").trim();
+  s = s.replace(/\u00a0/g, " ").replace(/[\u200b]/g, "").trim();
   return s || null;
 }
 
-export function acceptable(out, src, { maxRatio = 4, slack = 24 } = {}) {
+/* CJK text is dense: an English rendering of a Japanese or Chinese line is often 5-7 times
+   as many characters, so the limit depends on the target language. */
+export function acceptable(out, src, { tgt = "", slack = 24 } = {}) {
   if (!out) return false;
+  const cjkSrc = /[\u3040-\u30ff\u3400-\u9fff]/.test(src);
+  const maxRatio = cjkSrc && tgt === "en" ? 9 : 4;
   if (out.length > Math.max(slack * 2, src.length * maxRatio + slack)) return false;
   if (PROMPT_BITS.some(b => out.includes(b) && !src.includes(b))) return false;
   return true;

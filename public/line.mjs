@@ -31,7 +31,7 @@ export function continuation(p) {
   return "";
 }
 
-export const norm = s => s.replace(/ /g, " ").replace(/[​\n\r]/g, "");
+export const norm = s => s.replace(/\u00a0/g, " ").replace(/[\u200b\n\r]/g, "");
 
 export const textOf = (d, l) => (d && d[l] && typeof d[l].t === "string") ? d[l].t : "";
 export const verOf = (d, l) => (d && d[l]) ? d[l].ver : undefined;
