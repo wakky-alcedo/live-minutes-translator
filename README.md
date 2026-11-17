@@ -1,46 +1,276 @@
 # live-minutes-translator
 
-日本語・English・中文の三言語で、議事録をリアルタイムに共有・翻訳する単一HTMLページです。
+日本語・English・中文の三言語で、議事録をリアルタイムに共有・翻訳する Web アプリです。
 どの言語のページに書いても、その行が原文になり、残り2言語に行単位で翻訳されます。
+翻訳は deskmini 上のローカル LLM（llama.cpp）で行い、外部からは Cloudflare Tunnel と Cloudflare Access を通して使います。
 
-`index.html` は claude.ai のアーティファクト「三言語議事録」(runtime contract 0.2.90) のスナップショットです。
+もとになった claude.ai のアーティファクト「三言語議事録」(runtime contract 0.2.90) のスナップショットは `legacy/index.html` に残してあります（挙動の基準）。
 
-## 仕組み
+## 構成
 
-- 行ごとに確定します。カーソルが別の行へ移ったとき、または入力が止まって設定秒数（3/5/10秒、または確定しない）がたったときです。
-- 確定した行は、原文の言語・本文・バージョン番号とあわせて共有DB（`meetings/main/blocks`）に保存されます。
-- 保存に成功すると `sample.json()` で Claude に翻訳を依頼します。直前の最大4行を文脈として渡し、返答は `{"en": "...", "zh": "..."}` 形式のJSONです。
-- 書き戻す前にバージョン番号を照合し、翻訳中に原文が再編集されていれば古い訳は捨てます。
-- 行頭の記号（`#`、`-`、`1.`、`>`）は翻訳せず全言語で共通です。記号だけの変更では再翻訳しません。
-- 他の閲覧者の画面には、DBの変更通知（`onSnapshot`）で反映されます。
+```
+ブラウザ ─HTTPS/WSS─> Cloudflare Access ─> Tunnel ─> cloudflared（外向き接続のみ）
+                                                        │
+                                            127.0.0.1:8790  app（Node 22）
+                                               ├ Access JWT の検証（すべての HTTP と WebSocket のアップグレード）
+                                               ├ 保存：SQLite（data/minutes.db）
+                                               ├ 同期：WebSocket で全画面へ配信
+                                               └ 翻訳キュー（1件ずつ）─> 127.0.0.1:8080 llama-server
+```
 
-## 動作環境の制約
-
-このページは claude.ai のアーティファクト上で動く前提です。次の機能は `window.claude.use()` が提供するもので、ブラウザ単体では動きません。
-
-| 用途 | capability |
+| パス | 内容 |
 | --- | --- |
-| 共有データの保存と同期 | `db` |
-| 翻訳（Claude呼び出し） | `sample` |
-| Markdown保存 | `downloads` |
+| `public/` | 画面（`index.html`、`app.mjs` は legacy のエディタをそのまま移植）、同期クライアント `sync.mjs`、行モデル `line.mjs`（サーバーと共用） |
+| `server/main.mjs` | 起動、HTTP、WebSocket のアップグレード |
+| `server/auth.mjs` | Access JWT の検証、Origin の確認、ログ用の匿名 ID |
+| `server/store.mjs` | SQLite |
+| `server/hub.mjs` | 同期（メッセージの処理と配信） |
+| `server/queue.mjs` | 翻訳キュー、レート制限、バージョン照合 |
+| `server/llm/` | LLM 接続層（差し替え可能）と、返答の読み取り |
+| `config/llm.profiles.json`, `config/prompts/` | モデルごとの設定とプロンプト |
+| `eval/` | 評価用の文と評価スクリプト |
+| `compose.yaml`, `Dockerfile` | llama-server、app、cloudflared |
+| `scripts/check-public.sh` | 公開後の拒否の確認 |
+| `test/` | 単体テスト（`npm test`）と、ブラウザでの確認（`test/e2e/run.sh`） |
 
-公開アーティファクトのCSPは外部ホストへの `fetch` / `WebSocket` を禁止します。そのため、このページからローカルLLMのサーバーへ直接接続することはできません。
+## 引き継いだ挙動
 
-## 今後の仕様（予定）
+- 1行が1単位。どの言語のページに書いても、その行が原文になり、残り2言語へ翻訳されます。
+- 行頭の記号（`#`、`-`、`1.`、`>`）と字下げは翻訳せず、全言語で共通です。記号だけの変更では再翻訳しません。
+- 確定のタイミングは、カーソルが別の行へ移ったとき、または入力が止まって設定秒数（3/5/10秒、しない）がたったときです。IME 入力中は確定しません。
+- 翻訳の入力は、対象行と、直前の最大4行（文脈用）です。
+- 行ごとにバージョン番号を持ち、翻訳結果を書き戻す前に照合します。翻訳中に原文が再編集されていれば、古い訳は捨てます。
+- 行の左端の点で、翻訳中・翻訳待ち（訳が古い）・翻訳失敗を示します。「まとめて再翻訳」があります。
+- 日本語・English・中文の各ページと、3言語並列（同じ行の高さをそろえる）。
+- Markdown 保存（言語別、3言語並列）、すべて削除（2段階確認）。
 
-- deskmini 上で動く独立アプリにする。
-- 翻訳は Claude ではなく、**ローカルLLM**で行う。
-- 使用するツール・モデル・言語は、deskmini 側で決める（未定）。
+### 現行から変えたところ
 
-独立アプリにするため、現行ページが claude.ai の capability に頼っている次の3点を、自前の仕組みに置き換える必要があります。
+- **翻訳はサーバーで行います。** 画面は確定した行を送るだけです。翻訳中かどうかは全員の画面に表示されます。サーバーを再起動すると、翻訳待ちの行の翻訳を自動で再開します。
+- **「翻訳：速さ優先／品質優先」の切り替えは外しました。** モデルは1つです。
+- **未送信の行は端末に残ります。** 接続が切れているあいだに書いた行は localStorage に保存し、再接続したときに送ります。画面の上部に「未送信 N」と表示されます。
+- 1行が `MAX_LINE_CHARS`（既定 500 文字）を超えると、保存はしますが翻訳はしません（翻訳失敗の点が付きます）。4000 文字を超える行は保存しません。
 
-| 現行 | 置き換え先 |
+## セットアップ
+
+前提として、Docker（Compose v2）を使います。開発やテストには Node.js 22.13 以上も使います。
+
+```sh
+git clone https://github.com/wakky-alcedo/live-minutes-translator.git
+cd live-minutes-translator
+cp .env.example .env        # 値を埋める（下の「外部公開」を参照）。.env はコミットしない
+mkdir -p models data
+```
+
+### モデルの取得
+
+`models/` に GGUF を置きます。llama-server は router mode で動き、リクエストの `model` 名（ファイル名から `.gguf` を除いたもの）で切り替えます。メモリに載せるのは常に1つだけです。
+
+```sh
+cd models
+# 既定：Hy-MT2 1.8B（約 1.1 GB）
+curl -L -O https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q4_K_M.gguf
+# 比較用（任意）
+curl -L -O https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF/resolve/main/plamo-3-translate-2b-Q4_K_M.gguf
+curl -L -O https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/main/plamo-3-translate-0.8b-Q4_K_M.gguf
+curl -L -O https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
+curl -L -O https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf
+```
+
+ライセンスは各モデルカードで確認してください。Hy-MT2 は Apache-2.0、PLaMo 3 Translate は PLaMo Community License（個人・非商用は無料。商用は条件あり）、Qwen3.5 は各リポジトリの記載に従います。
+
+## 起動
+
+```sh
+docker compose up -d --build                 # llama-server と app
+docker compose logs -f app                   # ログ
+docker compose --profile tunnel up -d        # cloudflared も（Access を作ってから。下の手順を参照）
+```
+
+app も llama-server も `127.0.0.1` だけで待ち受け、ポートは公開しません（`network_mode: host`）。LAN から直接はつながりません。LAN 内の人も、公開ホスト名から Access でログインして使います。
+
+### 開発（ログインなし）
+
+```sh
+npm install
+LLM_PROFILE=fake npm run dev        # http://127.0.0.1:8791 （翻訳は "[en] 原文" を返す偽物）
+npm run dev                          # 本物の LLM を使う（llama-server が 127.0.0.1:8080 で動いていること）
+```
+
+`DEV_NO_AUTH=1` は既定でオフです。オンにすると、通常のポート（`APP_PORT`）とは別の `DEV_PORT`（既定 8791）に、ログインなしの待ち受けを追加します。
+
+- cloudflared が同じマシンにいると、トンネル経由の要求も送信元が 127.0.0.1 になります。そのため送信元アドレスでは区別できません。代わりに、**トンネルは必ず `APP_PORT` に向けます**。
+- 開発用ポートは、Cloudflare を通ったことを示すヘッダー（`Cf-Ray`、`Cf-Connecting-IP`、`Cf-Access-Jwt-Assertion` など）が付いた要求を拒否します。
+- Access の設定（`ACCESS_*`）が空のときは、通常のポートは開きません。
+
+画面で別の利用者として試すには、`http://127.0.0.1:8791/?as=alice` のように `as` を付けます。
+
+### テスト
+
+```sh
+npm test               # JWT 検証（署名・iss・aud・exp・アルゴリズム）、Origin、同期、キュー、LLM 層の読み取り
+test/e2e/run.sh        # Playwright の Docker イメージで、2画面の同期、切断中の編集、Markdown 保存、すべて削除
+```
+
+## LLM の差し替え
+
+接続先、モデル、プロンプト形式は `config/llm.profiles.json` のプロファイルで決まります。環境変数で上書きできます。
+
+| 変数 | 意味 |
 | --- | --- |
-| `db`（共有保存と同期） | アプリ自身の保存先と、複数画面への同期 |
-| `sample`（Claude による翻訳） | ローカルLLMによる翻訳 |
-| `downloads`（Markdown保存） | ブラウザ標準のダウンロード |
+| `LLM_PROFILE` | 使うプロファイル名（既定はファイルの `default`）。`fake` で LLM なし |
+| `LLM_BASE_URL` | OpenAI 互換サーバーの URL（既定 `http://127.0.0.1:8080`） |
+| `LLM_MODEL` | `model` に渡す名前を上書き |
+| `LLM_PROFILES_FILE` | 別のプロファイルファイル |
+| `LLM_TIMEOUT_MS` | 1回の呼び出しのタイムアウト（既定 60000） |
 
-翻訳の入出力（行単位、直前の数行を文脈にする、原文のバージョンを照合して古い訳を捨てる、`ja`/`en`/`zh` を返す）は、現行のまま引き継ぎます。
+プロファイルの `mode` は3種類あります。
+
+| mode | 呼び出し | 向いているモデル |
+| --- | --- | --- |
+| `chat-single` | 言語ごとに `/v1/chat/completions` を1回 | 翻訳特化モデル（Hy-MT2、PLaMo 3 Translate） |
+| `chat-json` | 1回で `{"en": "...", "zh": "..."}`。JSON Schema で出力を縛る | 汎用モデル（Qwen など）。現行のプロンプトを引き継ぐ |
+| `completion` | 言語ごとに `/completion` へ生のプロンプト | 特殊トークンを手で組む必要がある形式 |
+
+テンプレート（`system` / `user` / `prompt`。`*_file` で `config/prompts/` のファイルを指定できます）で使える置き換えは次のとおりです。
+
+- `{text}` 対象行、`{context}` 直前の行（改行区切り）、`{context_bar}` 直前の行（`| ` 付き）
+- `{src}` `{tgt}` 言語コード、`{src_code}` `{tgt_code}`（`lang_codes` で変換したもの。例：PLaMo の `zh-hans`）
+- `{src_name}` `{tgt_name}` 英語の言語名、`{src_name_zh}` `{tgt_name_zh}` 中国語の言語名
+- `{kind_word}` 行の種類、`{targets_names}` `{json_shape}`（`chat-json` 用）
+- `{?context}…{/context}` は文脈があるときだけ、`{?no_context}…{/no_context}` は文脈がないときだけ入ります
+
+置き換えは1回だけ行うので、行の本文に `{context}` などが書かれていても展開されません。`params` は API にそのまま渡し、文字列の中の置き換えも効きます（例：PLaMo の `chat_template_kwargs`）。
+
+返答は次のように読み取ります。
+
+- 思考ブロック、コードフェンス、「Translation:」のようなラベル、原文にない引用符は取り除きます。
+- 最初の1行だけを使います。
+- 空の出力、`max_tokens` で切れた出力、原文に比べて長すぎる出力、プロンプトの断片を含む出力は、失敗として扱います。
+
+行の中の指示には従わず、翻訳だけを行います。汎用モデルではプロンプトの規則で、翻訳特化モデルではモデルの性質で守らせます。評価の ⚠ の行で確かめられます。
+
+別のモデルを使うには、GGUF を `models/` に置き、プロファイルを足して `LLM_PROFILE` を変え、`docker compose up -d app` で再起動します。llama.cpp 以外のサーバー（Ollama、vLLM など）でも、OpenAI 互換の API があれば `LLM_BASE_URL` で指定できます。
+
+## 評価
+
+`eval/lines.json` は、日本語・英語・中国語を手でそろえた議事録の25行です。見出し、箇条書き、数字、日付、コード、人名を含み、行の中に指示を書いた行も2行あります。
+
+```sh
+docker compose up -d llm
+npm run eval -- --profiles hy-mt2-1.8b,plamo3-2b      # 省略するとすべてのプロファイル
+npm run eval -- --src ja --limit 10                    # 原文を日本語だけ、先頭10行だけ
+```
+
+- すべての行を、原文の各言語から残りの2言語へ訳します。文脈の渡し方はアプリと同じです。
+- `eval/results/<時刻>.md` に、所要時間（1行2言語分の平均・中央値・90%）、失敗数、chrF（参照訳との文字 n-gram 一致、0〜100）と、全行の訳を並べた表を出します。
+- chrF はあくまで目安です。訳を並べた表を読んで判断してください。
+- 最初の1件はモデルの読み込みを含むので、「読込」として別に計ります。
+
+### 結果（deskmini の VM、4 vCPU、CPU のみ）
+
+（評価の結果をここに記載）
+
+## 外部公開（Cloudflare Tunnel と Access）
+
+ホスト名、チーム名、AUD タグ、トンネルのトークンは `.env` に書きます。`.env` は `.gitignore` 済みなので、コミットされません。
+
+**順番が大事です。Access のアプリケーションを先に作り、トンネルのルート（公開ホスト名）は最後に付けます。** Access がない状態でルートを付けると、ログインなしで公開されてしまいます。アプリ自身も JWT を検証するので、その場合でも中身は 401 になります。
+
+### 1. Access のアプリケーションを作る
+
+Cloudflare ダッシュボードの **Zero Trust** を開き、次の順に設定します。
+
+1. **Settings** で、Team name を確認します。`https://<team>.cloudflareaccess.com` を `.env` の `ACCESS_TEAM_DOMAIN` に入れます。
+2. **Integrations > Identity providers** で、使う IdP を追加します（One-time PIN、Google など）。
+3. **Access controls > Applications > Add an application > Self-hosted** を選び、次のように設定します。
+   - Application domain：公開するホスト名（例 `minutes.example.com`）。これを `.env` の `PUBLIC_HOSTNAME` に入れます。
+   - Session Duration：会議の長さに合わせます（例 12h / 24h）。期限が来ると JWT が切れます。
+   - Login methods：2 で追加した IdP だけを有効にします。
+4. ポリシーを1つ作ります。Action は **Allow**、Include の **Emails** に、許可するメールアドレスだけを並べます。ほかのルールは足しません。Access は、どのポリシーにも当てはまらない人を拒否します。
+5. 保存したら、アプリケーションの **Basic information** にある **Application Audience (AUD) Tag** をコピーし、`.env` の `ACCESS_AUD` に入れます。
+
+### 2. トンネルを作る（このアプリ専用。ルートはまだ付けない）
+
+1. **Networks > Connectors > Cloudflare Tunnels > Create a tunnel > Cloudflared** でトンネルを作り、名前を付けます。
+2. 表示されたトークンを、`.env` の `CLOUDFLARE_TUNNEL_TOKEN` に入れます。ここでは Public hostname を**まだ追加しません**。
+3. `docker compose up -d --build`、続けて `docker compose --profile tunnel up -d` を実行します。ダッシュボードでトンネルが HEALTHY になることを確かめます。
+4. origin が JWT なしで拒否することを確かめます（`scripts/check-public.sh` の 4〜5 と同じ内容です）。
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8790/    # 401
+   ```
+
+### 3. ルートを付ける
+
+1. トンネルの **Published application routes**（Public hostname）に、`PUBLIC_HOSTNAME` → Service `http://127.0.0.1:8790` を追加します。
+2. 同じ画面の **Additional application settings > Access** で、**Protect with Access**（Enforce Access JWT validation）をオンにし、Team name と AUD tag を入れます。cloudflared も JWT を確認するようになります。アプリ側の検証はそのまま残ります。
+3. ゾーンの **Network > WebSockets** がオン（既定）であることを確かめます。
+
+### アプリ側の検証
+
+公式ドキュメント（Validate JWTs、2026-11-02 更新版）に合わせています。
+
+- `Cf-Access-Jwt-Assertion` ヘッダーの JWT だけを見ます。`CF_Authorization` Cookie は渡されるとは限らないので使いません。
+- 公開鍵は `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` から取得し、キャッシュします。鍵が入れ替わったときは、知らない `kid` を見て取り直します。
+- 確かめる項目は、RS256 の署名、`iss` = チームドメイン、`aud` に AUD タグが入っていること、`exp`（必須）です。
+- すべての HTTP 要求と、WebSocket のアップグレード要求で検証します。失敗したら 401 を返し、保存先にも LLM にも触れさせません。
+- WebSocket のアップグレードでは、`Origin` が `https://PUBLIC_HOSTNAME` であることも確かめます。違えば 403 です。
+
+### セッションの期限が切れたとき
+
+- WebSocket は、接続時の JWT の `exp` で切断します（close code 4401）。画面は自動で再接続を試みます。
+- Access のセッションがまだ有効なら、新しい JWT でそのままつながります。
+- 切れていれば、画面に「ログインの有効期限が切れました」と表示されます。「再読み込みしてログイン」を押すと、編集中の行を端末に保存してから再読み込みします。Access のログイン画面が出るので、ログインし直すと、保存した行が送られて確定します。
+
+### 上限
+
+外部からも使えるので、LLM に負荷が集中しないように上限を付けています。
+
+| 変数 | 既定 | 内容 |
+| --- | --- | --- |
+| `MAX_LINE_CHARS` | 500 | これより長い行は翻訳しない（保存はする） |
+| `RATE_PER_MIN` | 60 | 1人（Access の `sub`）あたりの翻訳回数／分 |
+| `MAX_PENDING_PER_USER` | 50 | 1人あたりの翻訳待ちの行数 |
+| `MAX_LINES` | 5000 | 議事録の行数 |
+
+- キューは人ごとに順番に回します。1人がまとめて貼り付けても、ほかの人の行は待たされません。
+- 待っているあいだに同じ行が再編集された場合は、最新の版だけを1回訳します。
+- 1つの接続から送れるメッセージは、1分あたり 600 件までです。
+
+### ログ
+
+- 議事録の本文は出しません。出すのは、行の文字数、所要時間、失敗コードだけです。
+- メールアドレスは出しません。利用者は、`LOG_SALT` を付けたハッシュの先頭8桁で表します。
+
+## 動作確認（外部公開）
+
+ルートを付けたあとに、deskmini で次を実行します。
+
+```sh
+scripts/check-public.sh
+```
+
+確かめる内容は次のとおりです。
+
+1. ログインしていない状態で、公開 URL（`/`、`/api/me`）が Access のログイン画面へリダイレクトされ、アプリに届かないこと。
+2. ログインしていない状態で、公開 URL の WebSocket がアップグレードされないこと。
+3. 偽の `Cf-Access-Jwt-Assertion` を付けても、公開 URL でログインを求められること。
+4. origin（`127.0.0.1:8790`）に JWT なし、または偽の JWT で直接つなぐと、HTTP も WebSocket も 401 になること。
+5. LAN のアドレスからは、app にも LLM にもつながらないこと。
+
+ブラウザで、次の2点を手で確かめます。
+
+6. **許可していないメールアドレス**でログインすると、Access に拒否されること。One-time PIN の場合は、コードのメールが届きません。
+7. 許可したアドレスでログインし、2つの端末（片方は LAN の外、例えばスマートフォンのモバイル回線）で同時に開いて、行が同期されることと、翻訳が返ることを確かめます。WebSocket が Access と Tunnel を通るかの確認を兼ねます。ブラウザの開発者ツールの Network で `/ws` が 101 になり、そのまま保たれていれば成功です。
+
+| 項目 | 結果 |
+| --- | --- |
+| 1〜5（`check-public.sh`） | 未実施（Access とトンネルの作成待ち） |
+| 6 許可していないアドレス | 未実施 |
+| 7 WebSocket（Access + Tunnel 経由） | 未実施 |
+
+WebSocket が切れやすい場合、サーバーは 25 秒ごとに ping を送ってアイドルによる切断を防いでいます。それでも駄目な場合は、同期の通信を SSE と POST に切り替えます（`public/sync.mjs` と `server/hub.mjs` の通信部分だけの変更で済む作りです）。
 
 ## 書き方
 
