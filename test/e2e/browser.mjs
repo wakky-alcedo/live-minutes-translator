@@ -1,0 +1,92 @@
+// Browser end-to-end test. Run with test/e2e/run.sh (repo mounted at /app in the Playwright image).
+import { chromium } from "playwright";
+import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
+
+const DATA = "/tmp/e2edata";
+rmSync(DATA, { recursive: true, force: true });
+let srv;
+function startServer() {
+  srv = spawn("node", ["--disable-warning=ExperimentalWarning", "/app/server/main.mjs"], {
+    env: { ...process.env, DEV_NO_AUTH: "1", DATA_DIR: DATA, ENV_FILE: "/nonexistent", LLM_PROFILE: process.env.LLM_PROFILE || "" },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  return new Promise(r => srv.stdout.on("data", d => { if (String(d).includes('"listen"')) r(); }));
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const ok = (cond, msg) => { console.log((cond ? "PASS " : "FAIL ") + msg); if (!cond) process.exitCode = 1; };
+
+await startServer();
+const browser = await chromium.launch();
+const ctxA = await browser.newContext({ acceptDownloads: true });
+const ctxB = await browser.newContext();
+const A = await ctxA.newPage(), B = await ctxB.newPage();
+const errs = [];
+for (const p of [A, B]) p.on("pageerror", e => errs.push(String(e)));
+await A.goto("http://127.0.0.1:8791/?as=alice#ja");
+await B.goto("http://127.0.0.1:8791/?as=bob#all");
+await A.waitForSelector('.ed[contenteditable="true"]');
+await B.waitForSelector('.ed[contenteditable="true"]');
+
+// type three lines in Japanese, Enter commits the line the caret leaves
+await A.click(".ed");
+await A.keyboard.type("# 定例会議");
+await A.keyboard.press("Enter");
+await A.keyboard.type("- 予算を確認する");
+await A.keyboard.press("Enter");
+await A.keyboard.type("次回は金曜日");
+await A.keyboard.press("Enter");
+await sleep(1500);
+
+const colText = (p, lang) => p.$$eval(`.ed[data-lang="${lang}"] > .blk`, ds => ds.map(d => d.textContent));
+ok(JSON.stringify(await colText(B, "ja")).includes("定例会議"), "B sees A's heading in the ja column");
+const jaB = await colText(B, "ja");
+ok(jaB.filter(t => t.trim()).length === 3, "B has 3 lines: " + JSON.stringify(jaB));
+ok(await B.$eval('.ed[data-lang="ja"] > .blk', d => d.classList.contains("k-h1")), "heading marker parsed on B");
+const enClass = await B.$$eval('.ed[data-lang="en"] > .blk', ds => ds.map(d => d.className));
+console.log("  en classes:", JSON.stringify(enClass));
+ok(enClass.length >= 3 && enClass.slice(0, 3).every(c => /\b(err|stale|busy)\b/.test(c)), "untranslated lines show a status dot on B");
+ok((await B.textContent("#summary")).includes("3"), "summary counts lines: " + (await B.textContent("#summary")));
+
+// list continuation: after "- 予算..." Enter created "- " continuation? (checked on A)
+const jaA = await colText(A, "ja");
+console.log("  A ja:", JSON.stringify(jaA));
+
+// B edits line 3 in the 3-language view (ja column); A sees it
+await B.click('.ed[data-lang="ja"] > .blk:nth-child(3)');
+await B.keyboard.press("End");
+await B.keyboard.type("に決定");
+await B.click('.ed[data-lang="ja"] > .blk:nth-child(1)');
+await sleep(800);
+ok((await colText(A, "ja")).some(t => t.endsWith("次回は金曜日に決定")), "A sees B's edit");
+
+// disconnect: kill the server, type on A, restart, the line arrives
+srv.kill("SIGTERM");
+await sleep(800);
+await A.click('.ed[data-lang="ja"] > .blk:last-child');
+await A.keyboard.type("オフライン中に書いた行");
+await A.keyboard.press("Enter");
+await sleep(500);
+const off = await A.textContent("#notices");
+ok(/接続が切れ|再接続/.test(off), "A shows the disconnected notice: " + off.slice(0, 40));
+ok((await A.textContent("#summary")).includes("未送信"), "A shows unsent count");
+await startServer();
+await sleep(3500);
+ok((await colText(B, "ja")).some(t => t.endsWith("オフライン中に書いた行")), "line written offline reaches B after reconnect");
+ok(!(await A.textContent("#summary")).includes("未送信"), "outbox drained");
+
+// export: Markdown download from the 3-language view on B? use A (ja)
+const [dl] = await Promise.all([A.waitForEvent("download"), A.click("#btn-export")]);
+const path = await dl.path();
+const md = (await import("node:fs")).readFileSync(path, "utf8");
+ok(dl.suggestedFilename() === "minutes-ja.md" && md.startsWith("# 定例会議\n\n- 予算を確認する"), "markdown export: " + JSON.stringify(md.slice(0, 60)));
+
+// clear all (two-step)
+await B.click("#btn-clear");
+await B.click("text=削除する");
+await sleep(800);
+ok((await colText(A, "ja")).filter(t => t.trim()).length <= 1, "clear all reaches A");
+
+ok(!errs.length, "no page errors " + errs.join(" | "));
+await browser.close();
+srv.kill("SIGTERM");

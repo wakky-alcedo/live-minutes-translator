@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>三言語議事録</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+JP:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600&display=swap">
+<style>
+html, body { margin: 0; }
+[hidden] { display: none !important; }
+/* Layout: sticky control bar; below it one paper sheet per language (side by side in the 3-language view), lines aligned across sheets. */
+:root {
+  --paper: #eef1f4;
+  --surface: #ffffff;
+  --ink: #18202c;
+  --muted: #5a6476;
+  --line: #d9dee6;
+  --accent: #2f45c4;
+  --ja: #b8430f;
+  --en: #1a66ad;
+  --zh: #0d7655;
+  --warn: #b26b00;
+  --err: #c0271b;
+  --src-bg: #eef1fb;
+
+  --f-ja: "IBM Plex Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif;
+  --f-en: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --f-zh: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --f-ui: "IBM Plex Sans JP", "IBM Plex Sans", "Hiragino Sans", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+
+  --t-xs: 0.72rem;
+  --t-sm: 0.82rem;
+  --t-md: 1rem;
+  --t-lg: 1.15rem;
+  --gut: 18px;
+  --ind: 1.5em;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #0f1217;
+    --surface: #181c24;
+    --ink: #e5e8ee;
+    --muted: #98a1b3;
+    --line: #2b313d;
+    --accent: #93a3ff;
+    --ja: #f08b5e;
+    --en: #6db3ef;
+    --zh: #52c39b;
+    --warn: #e0a84a;
+    --err: #ff8a7a;
+    --src-bg: #20273a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0f1217;
+  --surface: #181c24;
+  --ink: #e5e8ee;
+  --muted: #98a1b3;
+  --line: #2b313d;
+  --accent: #93a3ff;
+  --ja: #f08b5e;
+  --en: #6db3ef;
+  --zh: #52c39b;
+  --warn: #e0a84a;
+  --err: #ff8a7a;
+  --src-bg: #20273a;
+}
+
+* { box-sizing: border-box; }
+html, body { background: var(--paper); color: var(--ink); }
+body {
+  font-family: var(--f-ui);
+  font-size: var(--t-md);
+  line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px);
+  z-index: 10; background: var(--paper);
+}
+button, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.wrap { max-width: 1320px; margin: 0 auto; }
+
+header {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5;
+  background: var(--paper);
+  padding-block: 14px 12px;
+  display: grid; gap: 10px;
+}
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+h1 { font-size: var(--t-lg); font-weight: 600; margin: 0; letter-spacing: 0.02em; }
+h1 .tri { font-family: var(--f-mono); font-size: var(--t-xs); font-weight: 500; color: var(--muted); margin-left: 8px; letter-spacing: 0.08em; }
+.summary { font-family: var(--f-mono); font-size: var(--t-xs); color: var(--muted); display: flex; gap: 14px; flex-wrap: wrap; align-items: baseline; font-variant-numeric: tabular-nums; }
+.summary b { color: var(--ink); font-weight: 500; }
+.summary .pending b { color: var(--warn); }
+
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
+.tabs a {
+  padding: 5px 12px; font-size: var(--t-sm); color: var(--muted); text-decoration: none;
+  border-right: 1px solid var(--line); display: inline-flex; align-items: center; gap: 6px;
+}
+.tabs a:last-child { border-right: 0; }
+.tabs a[aria-current="page"] { color: var(--ink); background: var(--src-bg); font-weight: 600; }
+.dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.ja { background: var(--ja); } .dot.en { background: var(--en); } .dot.zh { background: var(--zh); }
+.opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: var(--t-sm); color: var(--muted); }
+.opts label { display: inline-flex; align-items: center; gap: 6px; }
+.opts select { background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; font-size: var(--t-sm); }
+.btn {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 5px;
+  padding: 4px 10px; font-size: var(--t-sm); cursor: pointer;
+}
+.btn:hover { border-color: var(--muted); }
+.btn.danger { color: var(--err); }
+.btn.small { padding: 1px 8px; font-size: var(--t-xs); font-family: var(--f-ui); }
+.spacer { flex: 1; }
+
+.notice { font-size: var(--t-sm); padding: 8px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); }
+.notice.warn { border-color: var(--warn); color: var(--warn); }
+.notice.err { border-color: var(--err); color: var(--err); }
+.notice .btn { margin-left: 10px; }
+
+main { padding-block: 4px 60px; display: grid; gap: 18px; }
+.sheets { display: grid; gap: 14px; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)); }
+.sheets.single { max-width: 860px; }
+.sheet { display: grid; gap: 6px; align-content: start; }
+.sheet-head { display: flex; align-items: center; gap: 8px; font-size: var(--t-sm); color: var(--muted); padding-left: 4px; }
+.sheet-head b { color: var(--ink); font-weight: 600; }
+.page {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+  padding: 26px 28px 48px 8px; min-height: 60vh;
+}
+
+/* ---- editor ---- */
+.ed { outline: none; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1rem; line-height: 1.75; caret-color: var(--accent); }
+.ed:lang(ja) { font-family: var(--f-ja); }
+.ed:lang(en) { font-family: var(--f-en); }
+.ed:lang(zh-Hans) { font-family: var(--f-zh); }
+.ed[contenteditable="false"] { cursor: default; }
+.blk {
+  position: relative; min-height: 1.75em;
+  padding-left: calc(var(--gut) + var(--lvl, 0) * var(--ind));
+  background-repeat: no-repeat;
+  border-radius: 3px;
+}
+.mk { color: var(--muted); }
+.blk:not(.active) > .mk:not(.keep) { display: none; }
+
+.blk.k-h1 { font-size: 1.55em; font-weight: 600; line-height: 1.35; margin-top: 0.6em; margin-bottom: 0.2em; }
+.blk.k-h2 { font-size: 1.25em; font-weight: 600; line-height: 1.4; margin-top: 0.8em; margin-bottom: 0.1em; }
+.blk.k-h3 { font-size: 1.05em; font-weight: 600; margin-top: 0.6em; }
+.blk.k-h1:first-child, .blk.k-h2:first-child, .blk.k-h3:first-child { margin-top: 0; }
+
+.blk.k-ul { padding-left: calc(var(--gut) + (var(--lvl, 0) + 1) * var(--ind)); }
+.blk.k-ul::before {
+  content: "•"; position: absolute; color: var(--muted);
+  left: calc(var(--gut) + var(--lvl, 0) * var(--ind) + 0.45em);
+}
+.blk.k-ul.l1::before { content: "◦"; }
+.blk.k-ul.l2::before { content: "▪"; font-size: 0.8em; top: 0.15em; }
+.blk.k-ul.active { padding-left: calc(var(--gut) + var(--lvl, 0) * var(--ind) + 0.35em); }
+.blk.k-ul.active::before { display: none; }
+.blk.k-ol { padding-left: calc(var(--gut) + var(--lvl, 0) * var(--ind) + 0.35em); }
+.blk.k-ol > .mk { font-variant-numeric: tabular-nums; }
+.blk.k-quote { color: var(--muted); padding-left: calc(var(--gut) + var(--lvl, 0) * var(--ind) + 0.9em); }
+.blk.k-quote::before {
+  content: ""; position: absolute; top: 0.25em; bottom: 0.25em; width: 3px; border-radius: 2px;
+  left: calc(var(--gut) + var(--lvl, 0) * var(--ind)); background: var(--line);
+}
+
+/* translation state: a dot in the left gutter, never a rule across the page */
+.blk.stale { background-image: radial-gradient(circle at 8px 0.85em, var(--warn) 0 3px, transparent 3.5px); }
+.blk.busy  { background-image: radial-gradient(circle at 8px 0.85em, var(--accent) 0 3px, transparent 3.5px); color: var(--muted); }
+.blk.err   { background-image: radial-gradient(circle at 8px 0.85em, var(--err) 0 3px, transparent 3.5px); }
+.multi .blk.is-src { background-color: var(--src-bg); }
+.blk.ph::after {
+  content: attr(data-ph); position: absolute; left: 0; top: 0; padding-left: inherit;
+  color: var(--muted); opacity: 0.75; pointer-events: none; font-weight: 400; font-size: 1rem;
+}
+
+.help { font-size: var(--t-sm); color: var(--muted); max-width: 78ch; display: grid; gap: 6px; }
+.help h2 { font-size: var(--t-sm); font-weight: 600; color: var(--ink); margin: 0; }
+.help table { border-collapse: collapse; }
+.help td { padding: 2px 14px 2px 0; vertical-align: top; }
+.help code, .help kbd { font-family: var(--f-mono); font-size: var(--t-xs); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; background: var(--surface); color: var(--ink); }
+.help kbd { border-bottom-width: 2px; }
+.legend { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; }
+
+@media (max-width: 720px) {
+  .sheets { grid-template-columns: minmax(0, 1fr); }
+  .page { padding: 18px 16px 32px 2px; min-height: 30vh; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+<script type="module" src="app.mjs"></script>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top">
+      <h1>三言語議事録<span class="tri">JA · EN · ZH</span></h1>
+      <div class="summary" id="summary"><span>接続中…</span></div>
+    </div>
+    <div class="bar">
+      <nav class="tabs" id="tabs" aria-label="表示する言語">
+        <a href="#ja" data-view="ja"><span class="dot ja"></span>日本語</a>
+        <a href="#en" data-view="en"><span class="dot en"></span>English</a>
+        <a href="#zh" data-view="zh"><span class="dot zh"></span>中文</a>
+        <a href="#all" data-view="all">3言語並列</a>
+      </nav>
+      <div class="opts">
+        <label for="opt-idle">入力が止まったら確定
+          <select id="opt-idle">
+            <option value="3000">3秒後</option>
+            <option value="5000">5秒後</option>
+            <option value="10000">10秒後</option>
+            <option value="0">しない</option>
+          </select>
+        </label>
+      </div>
+      <span class="spacer"></span>
+      <button class="btn" id="btn-export" type="button" hidden>Markdownで保存</button>
+      <span id="clear-zone"><button class="btn danger" id="btn-clear" type="button">すべて削除</button></span>
+    </div>
+    <div id="notices"></div>
+  </header>
+
+  <main>
+    <div class="sheets" id="sheets"></div>
+    <div class="help">
+      <h2>書き方</h2>
+      <table>
+        <tr><td><code># </code><code>## </code><code>### </code></td><td>見出し</td></tr>
+        <tr><td><code>- </code></td><td>箇条書き。<kbd>Enter</kbd> で次の項目が続き、空の項目で <kbd>Enter</kbd> を押すと箇条書きを抜ける。<kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> で字下げ</td></tr>
+        <tr><td><code>1. </code></td><td>番号付きリスト。番号は自動で増える</td></tr>
+        <tr><td><code>&gt; </code></td><td>引用</td></tr>
+      </table>
+      <div>どの言語のページに書いても、その行が原文になり、残り2言語へ翻訳されます。行頭の記号は全言語で共通です。カーソルが別の行へ移ったとき、または入力が止まって設定の秒数がたったときに確定します。</div>
+      <div><span class="legend"><span class="dot" style="background:var(--accent)"></span>翻訳中</span><span class="legend"><span class="dot" style="background:var(--warn)"></span>翻訳待ち・訳が古い</span><span class="legend"><span class="dot" style="background:var(--err)"></span>翻訳失敗</span>3言語並列では原文の行に色が付きます。</div>
+    </div>
+  </main>
+</div>
+
+</body>
+</html>
