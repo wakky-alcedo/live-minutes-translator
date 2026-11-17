@@ -50,3 +50,19 @@ export function logId(sub, salt) {
 export function viaCloudflare(headers) {
   return !!(headers["cf-ray"] || headers["cf-connecting-ip"] || headers[JWT_HEADER] || headers["cf-visitor"]);
 }
+
+/* identity added by `tailscale serve`; absent for tagged devices and for anything not proxied by serve */
+export function tailscaleIdent(headers, allowed = []) {
+  const login = headers["tailscale-user-login"];
+  if (typeof login !== "string" || !login || login.length > 320) return null;
+  const l = login.trim().toLowerCase();
+  if (allowed.length && !allowed.includes(l)) return null;
+  return { sub: "ts:" + l, exp: 0 };
+}
+
+export function originIs(headers, hostname, scheme = "https:") {
+  const o = headers.origin;
+  if (typeof o !== "string") return false;
+  try { const u = new URL(o); return u.protocol === scheme && u.hostname === hostname && (u.port === "" || u.port === (scheme === "https:" ? "443" : "80")); }
+  catch { return false; }
+}

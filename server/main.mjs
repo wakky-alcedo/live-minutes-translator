@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { loadConfig } from "./config.mjs";
-import { makeVerifier, originOk, logId, viaCloudflare } from "./auth.mjs";
+import { makeVerifier, originOk, logId, viaCloudflare, tailscaleIdent, originIs } from "./auth.mjs";
 import { openStore } from "./store.mjs";
 import { makeQueue } from "./queue.mjs";
 import { makeHub } from "./hub.mjs";
@@ -50,6 +50,23 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
       wss.handleUpgrade(req, socket, head, ws => { log({ ev: "ws_open", user: ident.sub }); hub.attach(ws, ident); });
     });
     servers.push(await listen(server, cfg.port));
+  }
+
+  if (cfg.tailscale?.enabled) {
+    const ts = cfg.tailscale;
+    const server = http.createServer((req, res) => {
+      const ident = viaCloudflare(req.headers) ? null : tailscaleIdent(req.headers, ts.allowed);
+      if (!ident) return deny(res, 401);
+      serve(req, res, ident);
+    });
+    server.on("upgrade", (req, socket, head) => {
+      const ident = viaCloudflare(req.headers) ? null : tailscaleIdent(req.headers, ts.allowed);
+      if (!ident) return reject(socket, 401);
+      if (pathOf(req) !== "/ws") return reject(socket, 404);
+      if (!originIs(req.headers, ts.hostname)) { log({ ev: "ws_bad_origin" }); return reject(socket, 403); }
+      wss.handleUpgrade(req, socket, head, ws => { log({ ev: "ws_open", user: ident.sub }); hub.attach(ws, ident); });
+    });
+    servers.push(await listen(server, ts.port));
   }
 
   if (cfg.dev.noAuth) {

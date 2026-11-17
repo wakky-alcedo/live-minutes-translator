@@ -28,6 +28,15 @@ export function loadConfig() {
       publicHostname: env("PUBLIC_HOSTNAME").toLowerCase(),   // minutes.example.com
     },
 
+    // Tailscale: `tailscale serve` proxies the tailnet to 127.0.0.1:TS_PORT and adds Tailscale-User-Login
+    // (it strips that header if a client sends it). Default off.
+    tailscale: {
+      enabled: bool("TAILSCALE_ACCESS"),
+      port: int("TS_PORT", 8792),
+      hostname: env("TS_HOSTNAME").toLowerCase().replace(/\.$/, ""),   // <machine>.<tailnet>.ts.net
+      allowed: env("TS_ALLOWED_LOGINS").toLowerCase().split(",").map(s => s.trim()).filter(Boolean),
+    },
+
     dev: {
       noAuth: bool("DEV_NO_AUTH"),           // default off
       port: int("DEV_PORT", 8791),           // separate listener; the tunnel must never point here
@@ -48,10 +57,15 @@ export function loadConfig() {
   if (!/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/i.test(teamDomain)) miss.push("ACCESS_TEAM_DOMAIN (https://<team>.cloudflareaccess.com)");
   if (!cfg.access.aud.length) miss.push("ACCESS_AUD");
   if (!/^[a-z0-9.-]+$/.test(cfg.access.publicHostname)) miss.push("PUBLIC_HOSTNAME (host name only)");
+  const ts = cfg.tailscale;
+  if (ts.enabled && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(ts.hostname)) throw new Error("TAILSCALE_ACCESS=1 needs TS_HOSTNAME (<machine>.<tailnet>.ts.net)");
   if (miss.length) {
-    if (!cfg.dev.noAuth) throw new Error("missing or invalid settings: " + miss.join(", "));
-    cfg.access = null;                       // dev only: the authenticated listener is not started
+    // the Cloudflare listener needs all three; without them it is not started, which is only
+    // allowed when another way in is configured
+    if (!cfg.dev.noAuth && !ts.enabled) throw new Error("missing or invalid settings: " + miss.join(", "));
+    cfg.access = null;
   }
-  if (cfg.dev.noAuth && cfg.dev.port === cfg.port) throw new Error("DEV_PORT must differ from APP_PORT");
+  const ports = [cfg.access && cfg.port, ts.enabled && ts.port, cfg.dev.noAuth && cfg.dev.port].filter(Boolean);
+  if (new Set(ports).size !== ports.length) throw new Error("APP_PORT, TS_PORT and DEV_PORT must differ");
   return cfg;
 }
