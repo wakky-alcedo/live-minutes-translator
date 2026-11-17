@@ -1,0 +1,47 @@
+# All services use the host network and listen on 127.0.0.1 only. No ports are published.
+#   docker compose up -d --build            # llm + app
+#   docker compose --profile tunnel up -d   # + cloudflared (after Access is set up)
+name: live-minutes
+
+services:
+  llm:
+    # llama.cpp server, CPU build 12464 (2026-11-17), pinned by digest
+    image: ghcr.io/ggml-org/llama.cpp:server@sha256:5b43086e3ba7ea5794d72904654f6cd41224a9b1c6ac0398f4940ee380d30f23
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./models:/models:ro
+    # router mode: the "model" field of each request picks a GGUF in /models; one model in memory at a time
+    command: >
+      --host 127.0.0.1 --port ${LLM_PORT:-8080}
+      --models-dir /models --models-max 1
+      --parallel 1 --ctx-size ${LLM_CTX:-4096} --threads ${LLM_THREADS:-4}
+      --jinja --no-prefill-assistant
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:${LLM_PORT:-8080}/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  app:
+    build: .
+    network_mode: host
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      LLM_BASE_URL: http://127.0.0.1:${LLM_PORT:-8080}
+    volumes:
+      - ./data:/data
+    depends_on: [llm]
+
+  tunnel:
+    # outbound-only connection to Cloudflare; routes are configured in the dashboard
+    image: cloudflare/cloudflared:${CLOUDFLARED_VERSION:-2026.11.0}
+    profiles: [tunnel]
+    network_mode: host
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on: [app]
