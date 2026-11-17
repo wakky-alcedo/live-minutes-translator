@@ -59,7 +59,7 @@
 git clone https://github.com/wakky-alcedo/live-minutes-translator.git
 cd live-minutes-translator
 cp .env.example .env        # 値を埋める（下の「外部公開」を参照）。.env はコミットしない
-mkdir -p models data
+mkdir -p models data       # data は自分の持ち物として先に作る（app はこの uid で動く。既定 1000、APP_UID / APP_GID で変更）
 ```
 
 ### モデルの取得

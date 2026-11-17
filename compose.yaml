@@ -26,6 +26,8 @@ services:
   app:
     build: .
     network_mode: host
+    # same uid as the owner of ./data (create it with mkdir before the first start)
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
     restart: unless-stopped
     env_file: .env
     environment:
