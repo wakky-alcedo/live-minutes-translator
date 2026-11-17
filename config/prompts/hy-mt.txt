@@ -1,0 +1,9 @@
+{?context}[Background Information]
+{context}
+
+Please translate the following text into {tgt_name}, taking the provided background information into consideration. Note that you should only output the translated result without any additional explanation.
+
+[Source Text]
+{text}{/context}{?no_context}Translate the following text into {tgt_name}. Note that you should only output the translated result without any additional explanation:
+
+{text}{/no_context}

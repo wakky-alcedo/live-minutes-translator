@@ -1,0 +1,8 @@
+Translate the LINE below, {kind_word} in the minutes, from {src_name} into {targets_names}.
+{?context}Earlier lines, for context only (do not translate them):
+{context_bar}
+{/context}LINE:
+<<<
+{text}
+>>>
+Reply with only this JSON object: {json_shape}

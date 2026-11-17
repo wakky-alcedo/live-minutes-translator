@@ -1,0 +1,59 @@
+{
+  "default": "hy-mt2-1.8b",
+  "profiles": {
+    "hy-mt2-1.8b": {
+      "about": "Tencent Hy-MT2 1.8B, translation model (Apache-2.0). One call per target language. Prompt from the model card; context goes in the 'background information' form.",
+      "mode": "chat-single",
+      "model": "Hy-MT2-1.8B-Q4_K_M",
+      "user_file": "prompts/hy-mt.txt",
+      "params": { "temperature": 0.7, "top_p": 0.6, "top_k": 20, "repeat_penalty": 1.05 },
+      "max_tokens": 512
+    },
+    "plamo3-2b": {
+      "about": "PFN PLaMo 3 Translate 2B (PLaMo Community License). One call per target language. Languages go in chat_template_kwargs; a system message that does not start with [plamo-translate] is used as context.",
+      "mode": "chat-single",
+      "model": "plamo-3-translate-2b-Q4_K_M",
+      "system": "{context}",
+      "user": "{text}",
+      "lang_codes": { "zh": "zh-hans" },
+      "params": {
+        "temperature": 0,
+        "stop": ["<|plamo:tag|>", "<|plamo:bos|>"],
+        "chat_template_kwargs": { "source_lang": "{src_code}", "target_lang": "{tgt_code}" }
+      },
+      "max_tokens": 512
+    },
+    "plamo3-0.8b": {
+      "about": "PLaMo 3 Translate 0.8B, same format as plamo3-2b.",
+      "mode": "chat-single",
+      "model": "plamo-3-translate-0.8b-Q4_K_M",
+      "system": "{context}",
+      "user": "{text}",
+      "lang_codes": { "zh": "zh-hans" },
+      "params": {
+        "temperature": 0,
+        "stop": ["<|plamo:tag|>", "<|plamo:bos|>"],
+        "chat_template_kwargs": { "source_lang": "{src_code}", "target_lang": "{tgt_code}" }
+      },
+      "max_tokens": 512
+    },
+    "qwen3.5-4b": {
+      "about": "Qwen3.5 4B, general model. Both languages in one JSON reply (the legacy prompt), thinking off.",
+      "mode": "chat-json",
+      "model": "Qwen3.5-4B-Q4_K_M",
+      "system_file": "prompts/minutes-system.txt",
+      "user_file": "prompts/minutes-json.txt",
+      "params": { "temperature": 0.3, "top_p": 0.8, "top_k": 20, "chat_template_kwargs": { "enable_thinking": false } },
+      "max_tokens": 768
+    },
+    "qwen3.5-2b": {
+      "about": "Qwen3.5 2B, same prompt as qwen3.5-4b.",
+      "mode": "chat-json",
+      "model": "Qwen3.5-2B-Q4_K_M",
+      "system_file": "prompts/minutes-system.txt",
+      "user_file": "prompts/minutes-json.txt",
+      "params": { "temperature": 0.3, "top_p": 0.8, "top_k": 20, "chat_template_kwargs": { "enable_thinking": false } },
+      "max_tokens": 768
+    }
+  }
+}

@@ -1,4 +1,165 @@
-/* LLM connection layer (filled in by the next commit). */
-export async function makeTranslator() {
-  return { async translate() { throw { code: "unavailable" }; } };
+/* LLM connection layer. One translate() for the queue; everything model-specific lives
+   in a profile (config/llm.profiles.json) and its prompt templates (config/prompts/).
+
+   Modes:
+     chat-single  one OpenAI-compatible /v1/chat/completions call per target language
+     chat-json    one call that returns {"en": "...", "zh": "..."} (JSON schema constrained)
+     completion   one raw /completion call per target language (for prompt formats that
+                  need special tokens)
+   Environment overrides: LLM_PROFILE, LLM_BASE_URL, LLM_MODEL, LLM_PROFILES_FILE, LLM_TIMEOUT_MS.
+   LLM_PROFILE=fake answers "[en] text" without a model (for development and tests).      */
+import { readFileSync } from "node:fs";
+import { resolve, dirname } from "node:path";
+import { cleanLine, acceptable, extractJson } from "./parse.mjs";
+
+export const LANG_NAMES = {
+  ja: { en: "Japanese", zh: "日语", native: "日本語" },
+  en: { en: "English", zh: "英语", native: "English" },
+  zh: { en: "Simplified Chinese", zh: "简体中文", native: "简体中文" },
+};
+const KIND_WORD = { p: "a sentence", h1: "a heading", h2: "a heading", h3: "a heading", ul: "a list item", ol: "a list item", quote: "a quotation" };
+
+export function loadProfile(cfgRoot, env = process.env) {
+  const file = resolve(cfgRoot, env.LLM_PROFILES_FILE || "config/llm.profiles.json");
+  const all = JSON.parse(readFileSync(file, "utf8"));
+  const name = (env.LLM_PROFILE || all.default || "").trim();
+  if (name === "fake") return { name, mode: "fake" };
+  const p = all.profiles?.[name];
+  if (!p) throw new Error(`LLM profile "${name}" not found in ${file}`);
+  const dir = dirname(file);
+  const read = k => (p[k + "_file"] ? readFileSync(resolve(dir, p[k + "_file"]), "utf8").replace(/\s+$/, "") : p[k]);
+  return {
+    name,
+    ...p,
+    system: read("system"),
+    user: read("user"),
+    prompt: read("prompt"),
+    baseUrl: (env.LLM_BASE_URL || p.base_url || "http://127.0.0.1:8080").replace(/\/+$/, ""),
+    model: env.LLM_MODEL || p.model || "",
+    timeoutMs: Number(env.LLM_TIMEOUT_MS) || p.timeout_ms || 60_000,
+  };
+}
+
+/* {name} placeholders, {?name}...{/name} blocks kept only when name is non-empty.
+   Single pass, so text inside a value is never treated as a placeholder. */
+export function fill(tpl, vars) {
+  if (typeof tpl !== "string") return tpl;
+  return tpl.replace(/\{\?([a-z_]+)\}([\s\S]*?)\{\/\1\}|\{([a-z_]+)\}/g, (m, cond, inner, name) => {
+    if (cond) return vars[cond] ? fill(inner, vars) : "";
+    return name in vars ? String(vars[name]) : m;
+  });
+}
+const fillDeep = (v, vars) => typeof v === "string" ? fill(v, vars)
+  : Array.isArray(v) ? v.map(x => fillDeep(x, vars))
+  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fillDeep(x, vars)])) : v;
+
+function varsFor(p, { src, tgt, targets, body, kind, context }) {
+  const code = l => (p.lang_codes && p.lang_codes[l]) || l;
+  const v = {
+    src, src_code: code(src), src_name: LANG_NAMES[src].en, src_name_zh: LANG_NAMES[src].zh,
+    text: body, kind_word: KIND_WORD[kind] || "a sentence",
+    context: context.join("\n"), no_context: context.length ? "" : "1",
+    context_bar: context.map(c => "| " + c).join("\n"),
+  };
+  if (tgt) Object.assign(v, { tgt, tgt_code: code(tgt), tgt_name: LANG_NAMES[tgt].en, tgt_name_zh: LANG_NAMES[tgt].zh });
+  if (targets) Object.assign(v, {
+    targets_names: targets.map(t => `${LANG_NAMES[t].en} (${t})`).join(" and "),
+    json_shape: "{" + targets.map(t => `"${t}": "..."`).join(", ") + "}",
+  });
+  return v;
+}
+
+const err = code => Object.assign(new Error(code), { code, llm: true });
+
+async function post(p, path, body) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), p.timeoutMs);
+  let res;
+  try {
+    res = await fetch(p.baseUrl + path, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(p.api_key_env && process.env[p.api_key_env] ? { authorization: "Bearer " + process.env[p.api_key_env] } : {}) },
+      body: JSON.stringify(body),
+      signal: ac.signal,
+    });
+    if (!res.ok) throw err(res.status === 408 || res.status === 504 ? "timeout" : "unavailable");
+    return await res.json();
+  } catch (e) {
+    if (e && e.llm) throw e;
+    throw err(ac.signal.aborted ? "timeout" : "unavailable");
+  } finally { clearTimeout(timer); }
+}
+
+const maxTokens = (p, chars) => Math.min(p.max_tokens || 512, 48 + 3 * chars);
+
+async function chatOnce(p, vars, chars, extra = {}) {
+  const messages = [];
+  const sys = fill(p.system, vars);
+  if (sys && sys.trim()) messages.push({ role: "system", content: sys });
+  messages.push({ role: "user", content: fill(p.user, vars) });
+  const r = await post(p, "/v1/chat/completions", {
+    ...(p.model ? { model: p.model } : {}),
+    messages, stream: false, max_tokens: maxTokens(p, chars),
+    ...fillDeep(p.params || {}, vars), ...extra,
+  });
+  const c = r?.choices?.[0];
+  return { text: c?.message?.content ?? "", truncated: c?.finish_reason === "length" };
+}
+
+async function completionOnce(p, vars, chars) {
+  const r = await post(p, "/completion", {
+    prompt: fill(p.prompt, vars), n_predict: maxTokens(p, chars), stream: false,
+    cache_prompt: true, ...fillDeep(p.params || {}, vars),
+  });
+  return { text: r?.content ?? "", truncated: !!r?.truncated || r?.stop_type === "limit" };
+}
+
+export function makeProfileTranslator(p) {
+  if (p.mode === "fake") {
+    return { profile: p, async translate({ targets, body }) {
+      await new Promise(r => setTimeout(r, 300));
+      return Object.fromEntries(targets.map(t => [t, `[${t}] ${body}`]));
+    } };
+  }
+  async function perTarget(job, once) {
+    const out = {};
+    let firstErr = null;
+    for (const tgt of job.targets) {
+      try {
+        const { text, truncated } = await once(p, varsFor(p, { ...job, tgt }), job.body.length);
+        const line = cleanLine(text, job.body);
+        if (truncated || !acceptable(line, job.body)) throw err("invalid_output");
+        out[tgt] = line;
+      } catch (e) { firstErr ||= e; }
+    }
+    if (!Object.keys(out).length) throw firstErr || err("invalid_output");
+    return out;
+  }
+  async function asJson(job) {
+    const vars = varsFor(p, job);
+    const schema = {
+      type: "object", additionalProperties: false, required: job.targets,
+      properties: Object.fromEntries(job.targets.map(t => [t, { type: "string" }])),
+    };
+    const extra = p.json_schema === false ? {} : { response_format: { type: "json_schema", json_schema: { name: "translation", strict: true, schema } } };
+    const { text } = await chatOnce(p, vars, job.body.length * 2, extra);   // room for two languages
+    const obj = extractJson(text);
+    if (!obj) throw err("invalid_output");
+    const out = {};
+    for (const t of job.targets) {
+      const line = cleanLine(obj[t], job.body);
+      if (acceptable(line, job.body)) out[t] = line;
+    }
+    if (!Object.keys(out).length) throw err("invalid_output");
+    return out;
+  }
+  const run = { "chat-single": j => perTarget(j, chatOnce), "completion": j => perTarget(j, completionOnce), "chat-json": asJson }[p.mode];
+  if (!run) throw new Error(`unknown LLM mode "${p.mode}"`);
+  return { profile: p, translate: run };
+}
+
+export async function makeTranslator(cfg, log = () => {}) {
+  const p = loadProfile(cfg.root);
+  log({ ev: "llm_profile", profile: p.name, mode: p.mode, base: p.baseUrl });
+  return makeProfileTranslator(p);
 }
