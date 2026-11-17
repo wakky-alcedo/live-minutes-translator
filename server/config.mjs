@@ -1,0 +1,57 @@
+/* All settings come from environment variables (optionally loaded from .env).
+   Secrets (team domain, AUD tag, hostname) are never hard-coded. */
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const envFile = resolve(ROOT, process.env.ENV_FILE || ".env");
+if (existsSync(envFile)) process.loadEnvFile(envFile);
+
+const env = (k, d = "") => (process.env[k] ?? d).trim();
+const int = (k, d) => {
+  const v = Number.parseInt(env(k, String(d)), 10);
+  return Number.isFinite(v) ? v : d;
+};
+const bool = k => /^(1|true|yes|on)$/i.test(env(k));
+
+export function loadConfig() {
+  const teamDomain = env("ACCESS_TEAM_DOMAIN").replace(/\/+$/, "");
+  const cfg = {
+    root: ROOT,
+    host: "127.0.0.1",                       // never listen on anything else
+    port: int("APP_PORT", 8790),
+    dataDir: resolve(ROOT, env("DATA_DIR", "data")),
+
+    access: {
+      teamDomain,                            // https://<team>.cloudflareaccess.com
+      aud: env("ACCESS_AUD").split(",").map(s => s.trim()).filter(Boolean),
+      publicHostname: env("PUBLIC_HOSTNAME").toLowerCase(),   // minutes.example.com
+    },
+
+    dev: {
+      noAuth: bool("DEV_NO_AUTH"),           // default off
+      port: int("DEV_PORT", 8791),           // separate listener; the tunnel must never point here
+    },
+
+    limits: {
+      maxLineChars: int("MAX_LINE_CHARS", 500),      // longer lines are saved but not translated
+      maxStoreChars: int("MAX_STORE_CHARS", 4000),   // longer lines are refused
+      maxLines: int("MAX_LINES", 5000),
+      ratePerMin: int("RATE_PER_MIN", 60),           // translations per person per minute
+      maxPendingPerUser: int("MAX_PENDING_PER_USER", 50),
+    },
+
+    logSalt: env("LOG_SALT", "change-me"),
+  };
+
+  const miss = [];
+  if (!/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/i.test(teamDomain)) miss.push("ACCESS_TEAM_DOMAIN (https://<team>.cloudflareaccess.com)");
+  if (!cfg.access.aud.length) miss.push("ACCESS_AUD");
+  if (!/^[a-z0-9.-]+$/.test(cfg.access.publicHostname)) miss.push("PUBLIC_HOSTNAME (host name only)");
+  if (miss.length) {
+    if (!cfg.dev.noAuth) throw new Error("missing or invalid settings: " + miss.join(", "));
+    cfg.access = null;                       // dev only: the authenticated listener is not started
+  }
+  if (cfg.dev.noAuth && cfg.dev.port === cfg.port) throw new Error("DEV_PORT must differ from APP_PORT");
+  return cfg;
+}
