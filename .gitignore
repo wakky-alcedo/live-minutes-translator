@@ -1,0 +1,7 @@
+node_modules/
+.env
+data/
+models/
+eval/results/
+deploy/cloudflared/*.json
+deploy/cloudflared/config.yml
