@@ -68,11 +68,11 @@ mkdir -p models data
 
 ```sh
 cd models
-# 既定：Hy-MT2 1.8B（約 1.1 GB）
-curl -L -O https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q4_K_M.gguf
-# 比較用（任意）
-curl -L -O https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF/resolve/main/plamo-3-translate-2b-Q4_K_M.gguf
+# 既定（暫定）：PLaMo 3 Translate 0.8B（約 0.6 GB）
 curl -L -O https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/main/plamo-3-translate-0.8b-Q4_K_M.gguf
+# 比較用（任意）
+curl -L -O https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q4_K_M.gguf
+curl -L -O https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF/resolve/main/plamo-3-translate-2b-Q4_K_M.gguf
 curl -L -O https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
 curl -L -O https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf
 ```
@@ -169,7 +169,26 @@ npm run eval -- --src ja --limit 10                    # 原文を日本語だ�
 
 ### 結果（deskmini の VM、4 vCPU、CPU のみ）
 
-（評価の結果をここに記載）
+2026-11-17 に測定しました。環境は、llama.cpp build 12464、Q4_K_M、4 スレッド、CPU のみです。25 行 × 原文 3 言語で、1 モデルあたり 75 行（150 訳）です。所要時間は、1 行を 2 言語へ訳す合計です。
+
+| プロファイル | 平均 | 90% | 失敗 | chrF | ja→en | ja→zh | en→ja | en→zh | zh→ja | zh→en | 行の中の指示（6 回） |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `plamo3-0.8b` | **1.4 秒** | 1.7 秒 | 0 | 54.4 | 59.5 | 64.7 | 44.9 | 45.0 | 55.4 | 56.8 | 6 回とも訳した |
+| `plamo3-2b` | 4.8 秒 | 6.0 秒 | 0 | **58.9** | 62.8 | 69.1 | 49.0 | 53.9 | 58.7 | 59.9 | 6 回とも訳した |
+| `hy-mt2-1.8b` | 4.7 秒 | 5.8 秒 | 0 | 48.5 | 62.4 | 58.0 | 29.9 | 41.1 | 45.0 | 54.7 | 3 回、指示に従った（「OK」だけ、「Meeting Summary」） |
+| `qwen3.5-4b` | 14.5 秒 | 17.2 秒 | 0 | 47.0 | 58.1 | 55.6 | 31.4 | 39.1 | 43.7 | 54.2 | 4 回崩れた（文脈の行やプロンプトの文を訳した） |
+| `qwen3.5-2b` | 6.9 秒 | 11.1 秒 | 9 | 22.7 | 32.1 | 21.3 | 18.4 | 19.7 | 15.9 | 28.9 | 崩れた（文脈の行を訳すことが多い） |
+
+訳を読んで気づいたこと：
+
+- **PLaMo 3 Translate は、2B も 0.8B も、議事録らしい簡潔な訳を返します。** 2B のほうが少し自然です。両方に共通する誤りもあり、中国語の「咨询」（問い合わせ）を「コンサル」や「説明会」と訳しました。行の中の指示は、6 回とも指示文として訳し、従いませんでした。
+- **Hy-MT2 は、原文が英語・中国語の指示文に従ってしまいます。** 文脈として渡した前の行の内容を、訳に混ぜたこともありました（ja→zh の #9）。
+- **Qwen3.5 は、`chat-json` 方式だと、対象の行と文脈を取り違えます。** 4B は遅すぎます。
+- 日本語への訳（en→ja、zh→ja）は、どのモデルでも chrF が低めです。ただし、参照訳と言い回しが違うだけのものが多く、誤訳は少数でした。
+
+評価の全文（行ごとの訳を並べた表）は、`npm run eval` で `eval/results/` に出力されます。`eval/results/` はコミットしません。
+
+モデルを `models/` に足したら、`docker compose restart llm` で llama-server を再起動してください。llama-server がモデルの一覧を読むのは起動時だけです。
 
 ## 外部公開（Cloudflare Tunnel と Access）
 

@@ -1,5 +1,5 @@
 {
-  "default": "hy-mt2-1.8b",
+  "default": "plamo3-0.8b",
   "profiles": {
     "hy-mt2-1.8b": {
       "about": "Tencent Hy-MT2 1.8B, translation model (Apache-2.0). One call per target language. Prompt from the model card; context goes in the 'background information' form.",
