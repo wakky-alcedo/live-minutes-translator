@@ -68,11 +68,12 @@ mkdir -p models data       # data は自分の持ち物として先に作る（a
 
 ```sh
 cd models
-# 既定（暫定）：PLaMo 3 Translate 0.8B（約 0.6 GB）
+# 既定：PLaMo 3 Translate 2B（約 1.6 GB）
+curl -L -O https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF/resolve/main/plamo-3-translate-2b-Q4_K_M.gguf
+# 遅いと感じたら：PLaMo 3 Translate 0.8B（約 0.6 GB。.env で LLM_PROFILE=plamo3-0.8b）
 curl -L -O https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/main/plamo-3-translate-0.8b-Q4_K_M.gguf
 # 比較用（任意）
 curl -L -O https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q4_K_M.gguf
-curl -L -O https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF/resolve/main/plamo-3-translate-2b-Q4_K_M.gguf
 curl -L -O https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
 curl -L -O https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf
 ```
@@ -190,6 +191,39 @@ npm run eval -- --src ja --limit 10                    # 原文を日本語だ�
 
 モデルを `models/` に足したら、`docker compose restart llm` で llama-server を再起動してください。llama-server がモデルの一覧を読むのは起動時だけです。
 
+## tailnet 内で使う（Tailscale serve）
+
+Cloudflare で公開する前に、自分の tailnet の端末からだけ使う方法です。`tailscale serve` が tailnet からの HTTPS を `127.0.0.1:TS_PORT` へ中継します。アプリは引き続き 127.0.0.1 だけで待ち受けます。
+
+1. Tailscale の管理画面で、HTTPS 証明書（MagicDNS）と Serve を有効にします。
+2. `.env` に次を書きます。
+
+   ```sh
+   TAILSCALE_ACCESS=1
+   TS_PORT=8792
+   TS_HOSTNAME=<machine>.<tailnet>.ts.net      # tailscale status --json の Self.DNSName（末尾の . は不要）
+   TS_ALLOWED_LOGINS=                           # 空なら tailnet の全ユーザー。絞るならカンマ区切りのログイン名
+   ```
+
+3. `docker compose up -d` で app を起動し直します。
+4. serve を設定します（root が必要です。設定は再起動後も残ります）。
+
+   ```sh
+   sudo tailscale serve --bg --https=443 http://127.0.0.1:8792
+   tailscale serve status
+   ```
+
+5. tailnet の端末で `https://<machine>.<tailnet>.ts.net/` を開きます。
+
+この経路の検証は次のとおりです。
+
+- serve は `Tailscale-User-Login` ヘッダーで利用者を伝えます。クライアントが同名のヘッダーを送っても、serve が消します。ヘッダーがない要求（tagged デバイスからの要求、serve を通らない要求）は 401 です。
+- Cloudflare 由来のヘッダー（`Cf-Ray` など）が付いた要求は拒否します。トンネルを誤ってこのポートに向けても通りません。
+- WebSocket の `Origin` は `https://TS_HOSTNAME` でなければ 403 です。
+- 注意：127.0.0.1:8792 に直接つなげるプロセス（このマシンの上のもの）は、ヘッダーを偽れます。このマシンを他人と共有しない前提です。
+
+やめるときは `sudo tailscale serve --https=443 off` を実行し、`.env` を `TAILSCALE_ACCESS=0` に戻します。
+
 ## 外部公開（Cloudflare Tunnel と Access）
 
 ホスト名、チーム名、AUD タグ、トンネルのトークンは `.env` に書きます。`.env` は `.gitignore` 済みなので、コミットされません。
@@ -288,6 +322,18 @@ scripts/check-public.sh
 | 1〜5（`check-public.sh`） | 未実施（Access とトンネルの作成待ち） |
 | 6 許可していないアドレス | 未実施 |
 | 7 WebSocket（Access + Tunnel 経由） | 未実施 |
+
+tailnet 経由（Tailscale serve）の確認結果（2026-11-17）：
+
+| 項目 | 結果 |
+| --- | --- |
+| serve 経由の `/`、`/api/me` | 200 |
+| 127.0.0.1:8792 に ID ヘッダーなし | 401 |
+| ID ヘッダーを偽り、`Cf-Ray` 付き | 401 |
+| Tailscale の IP、LAN の IP の 8792 番 | つながらない |
+| serve 経由の WebSocket（正しい Origin） | 接続、スナップショット受信 |
+| serve 経由の WebSocket（他の Origin、Origin なし） | 403 |
+| 2つの端末での同期と翻訳 | 未実施 |
 
 WebSocket が切れやすい場合、サーバーは 25 秒ごとに ping を送ってアイドルによる切断を防いでいます。それでも駄目な場合は、同期の通信を SSE と POST に切り替えます（`public/sync.mjs` と `server/hub.mjs` の通信部分だけの変更で済む作りです）。
 
