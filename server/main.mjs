@@ -27,7 +27,8 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
   const translator = tr || await makeTranslator(cfg, log);
   let queue;
   const hub = makeHub({ store, getQueue: () => queue, limits: cfg.limits, log });
-  queue = makeQueue({ store, translator, limits: cfg.limits, onStatus: hub.onStatus, onUpdate: hub.onUpdate, log });
+  const ready = typeof translator.warmup === "function" ? translator.warmup({ log }) : null;   // lines wait until the model is loaded
+  queue = makeQueue({ store, translator, limits: cfg.limits, ready, onStatus: hub.onStatus, onUpdate: hub.onUpdate, log });
   for (const r of store.list()) if (needsTranslation(r.d)) queue.enqueue(r.id, "system");   // resume after a restart
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });

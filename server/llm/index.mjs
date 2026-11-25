@@ -6,7 +6,8 @@
      chat-json    one call that returns {"en": "...", "zh": "..."} (JSON schema constrained)
      completion   one raw /completion call per target language (for prompt formats that
                   need special tokens)
-   Environment overrides: LLM_PROFILE, LLM_BASE_URL, LLM_MODEL, LLM_PROFILES_FILE, LLM_TIMEOUT_MS.
+   Environment overrides: LLM_PROFILE, LLM_BASE_URL, LLM_MODEL, LLM_PROFILES_FILE, LLM_TIMEOUT_MS,
+   LLM_WARMUP_MS.
    LLM_PROFILE=fake answers "[en] text" without a model (for development and tests).      */
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -37,6 +38,7 @@ export function loadProfile(cfgRoot, env = process.env) {
     baseUrl: (env.LLM_BASE_URL || p.base_url || "http://127.0.0.1:8080").replace(/\/+$/, ""),
     model: env.LLM_MODEL || p.model || "",
     timeoutMs: Number(env.LLM_TIMEOUT_MS) || p.timeout_ms || 60_000,
+    warmupMs: Number(env.LLM_WARMUP_MS) || p.warmup_ms || 300_000,
   };
 }
 
@@ -116,7 +118,7 @@ async function completionOnce(p, vars, chars) {
 
 export function makeProfileTranslator(p) {
   if (p.mode === "fake") {
-    return { profile: p, async translate({ targets, body }) {
+    return { profile: p, warmup: async () => true, async translate({ targets, body }) {
       await new Promise(r => setTimeout(r, 300));
       return Object.fromEntries(targets.map(t => [t, `[${t}] ${body}`]));
     } };
@@ -133,6 +135,7 @@ export function makeProfileTranslator(p) {
       } catch (e) { firstErr ||= e; }
     }
     if (!Object.keys(out).length) throw firstErr || err("invalid_output");
+    if (firstErr) Object.defineProperty(out, "error", { value: firstErr });   // partial: not enumerable, not a language
     return out;
   }
   async function asJson(job) {
@@ -155,7 +158,27 @@ export function makeProfileTranslator(p) {
   }
   const run = { "chat-single": j => perTarget(j, chatOnce), "completion": j => perTarget(j, completionOnce), "chat-json": asJson }[p.mode];
   if (!run) throw new Error(`unknown LLM mode "${p.mode}"`);
-  return { profile: p, translate: run };
+
+  /* Load the model before the first real line: llama-server loads it on the first request,
+     which can take longer than the per-line timeout (about a minute for 2B on the deskmini VM).
+     Retries while the LLM server is still starting, up to warmupMs in total. */
+  async function warmup({ warmupMs = p.warmupMs, log = () => {} } = {}) {
+    const t0 = Date.now(), deadline = t0 + warmupMs;
+    const job = { src: "ja", targets: ["en"], body: "こんにちは", kind: "p", context: [] };
+    for (let n = 1; ; n++) {
+      const left = deadline - Date.now();
+      try {
+        await makeProfileTranslator({ ...p, timeoutMs: Math.max(1000, left) }).translate(job);
+        log({ ev: "llm_warm", ms: Date.now() - t0, tries: n });
+        return true;
+      } catch (e) {
+        if (e?.code === "invalid_output") { log({ ev: "llm_warm", ms: Date.now() - t0, tries: n }); return true; }  // loaded; the reply just was not usable
+        if (Date.now() + 3000 >= deadline) { log({ ev: "llm_warm_failed", ms: Date.now() - t0, code: e?.code || "error" }); return false; }
+        await new Promise(r => setTimeout(r, 3000));
+      }
+    }
+  }
+  return { profile: p, translate: run, warmup };
 }
 
 export async function makeTranslator(cfg, log = () => {}) {

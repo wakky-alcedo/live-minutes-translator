@@ -3,7 +3,9 @@
      several times while waiting is translated once, in its latest form.
    - Each person has their own FIFO; the worker takes turns between people, so one
      person's bulk paste does not hold up everyone else.
-   - The version is checked again before writing back: a stale translation is dropped. */
+   - The version is checked again before writing back: a stale translation is dropped.
+   - `ready` (a promise) holds the worker until the model is loaded.
+   - Languages that failed with timeout/unavailable are tried once more. */
 import { ALL, parse, textOf, needsTranslation } from "../public/line.mjs";
 
 export const FAIL_MSG = {
@@ -17,7 +19,9 @@ export const FAIL_MSG = {
   error: "一時的なエラー",
 };
 
-export function makeQueue({ store, translator, limits, onStatus = () => {}, onUpdate = () => {}, log = () => {} }) {
+export const RETRY_CODES = new Set(["timeout", "unavailable"]);
+
+export function makeQueue({ store, translator, limits, ready = null, retryDelayMs = 2000, onStatus = () => {}, onUpdate = () => {}, log = () => {} }) {
   const perUser = new Map();        // user -> [id]
   const owner = new Map();          // id -> user (queued jobs only)
   const turn = [];                  // users with queued jobs, in round-robin order
@@ -94,15 +98,26 @@ export function makeQueue({ store, translator, limits, onStatus = () => {}, onUp
     busy = { id, ver };
     onStatus(id);
     const t0 = Date.now();
-    let out = {}, code = null;
-    try {
-      out = await translator.translate({
-        src, targets, body,
-        kind: parse(d.pre + body).kind,
-        context: store.contextBefore(id, src, 4),
-      });
-    } catch (e) {
-      code = (e && e.code) || "error";
+    let out = {}, code = null, tries = 0, want = targets;
+    for (;;) {
+      tries++;
+      code = null;
+      try {
+        const r = await translator.translate({
+          src, targets: want, body,
+          kind: parse(d.pre + body).kind,
+          context: store.contextBefore(id, src, 4),
+        });
+        Object.assign(out, r);
+        code = r?.error?.code || null;                     // partial result: why the rest failed
+      } catch (e) {
+        code = (e && e.code) || "error";
+      }
+      const left = want.filter(t => !(typeof out[t] === "string" && out[t]));
+      if (!left.length || !RETRY_CODES.has(code) || tries >= 2) break;
+      await new Promise(r => setTimeout(r, retryDelayMs));
+      if (store.get(id)?.ver !== ver) break;                // edited meanwhile: the check below drops it
+      want = left;                                          // only the languages still missing
     }
     busy = null;
     const now = store.get(id);
@@ -118,9 +133,9 @@ export function makeQueue({ store, translator, limits, onStatus = () => {}, onUp
       onUpdate(id);
     }
     const missing = targets.filter(t => !patch[t]);
-    if (missing.length) setFail(id, ver, code || (Object.keys(patch).length ? "partial" : "invalid_output"));
+    if (missing.length) setFail(id, ver, Object.keys(patch).length ? "partial" : (code || "invalid_output"));
     else clearFail(id);
-    log({ ev: "translate", ms: Date.now() - t0, chars: body.length, ok: !missing.length, code: code || undefined });
+    log({ ev: "translate", ms: Date.now() - t0, chars: body.length, ok: !missing.length, code: code || undefined, tries: tries > 1 ? tries : undefined });
     onStatus(id);
   }
 
@@ -128,6 +143,7 @@ export function makeQueue({ store, translator, limits, onStatus = () => {}, onUp
     if (running) return;
     running = true;
     try {
+      if (ready) { await ready; ready = null; }
       for (let id = next(); id; id = next()) {
         try { await runOne(id); } catch (e) { busy = null; log({ ev: "queue_error", err: String(e?.message || e) }); }
       }
