@@ -157,6 +157,14 @@ main { padding-block: 4px 60px; display: grid; gap: 18px; }
 }
 .mk { color: var(--muted); }
 .blk:not(.active) > .mk:not(.keep) { display: none; }
+.im { color: var(--muted); font-weight: 400; font-style: normal; }
+.blk:not(.active) .im { display: none; }
+.il-strong { font-weight: 600; }
+.il-em { font-style: italic; }
+.il-del { text-decoration: line-through; }
+.il-code { font-family: var(--f-mono); font-size: 0.92em; background: var(--src-bg); border-radius: 3px; padding: 0 3px; }
+.il-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.il-link > .im:last-child { text-decoration: none; }
 
 .blk.k-h1 { font-size: 1.55em; font-weight: 600; line-height: 1.35; margin-top: 0.6em; margin-bottom: 0.2em; }
 .blk.k-h2 { font-size: 1.25em; font-weight: 600; line-height: 1.4; margin-top: 0.8em; margin-bottom: 0.1em; }
@@ -254,7 +262,21 @@ main { padding-block: 4px 60px; display: grid; gap: 18px; }
         <tr><td><code>- </code></td><td>箇条書き。<kbd>Enter</kbd> で次の項目が続き、空の項目で <kbd>Enter</kbd> を押すと箇条書きを抜ける。<kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> で字下げ</td></tr>
         <tr><td><code>1. </code></td><td>番号付きリスト。番号は自動で増える</td></tr>
         <tr><td><code>&gt; </code></td><td>引用</td></tr>
+        <tr><td><code>**太字**</code></td><td>太字（<kbd>Ctrl</kbd>+<kbd>B</kbd>）</td></tr>
+        <tr><td><code>*斜体*</code></td><td>斜体（<kbd>Ctrl</kbd>+<kbd>I</kbd>）</td></tr>
+        <tr><td><code>~~取り消し~~</code></td><td>取り消し線（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>）</td></tr>
+        <tr><td><code>`コード`</code></td><td>コード（<kbd>Ctrl</kbd>+<kbd>`</kbd>）</td></tr>
+        <tr><td><code>[文字](URL)</code></td><td>リンク（<kbd>Ctrl</kbd>+<kbd>K</kbd>）</td></tr>
       </table>
+      <h2>ショートカット</h2>
+      <table>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd> / <kbd>I</kbd> / <kbd>Shift</kbd>+<kbd>X</kbd> / <kbd>`</kbd></td><td>選んだ文字を太字・斜体・取り消し線・コードにする。もう一度押すと外れる。何も選んでいなければ記号の間にカーソルを置く</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>リンクにする。選んだ文字が URL なら <code>[](URL)</code> にして、文字を入れる位置へカーソルを置く</td></tr>
+        <tr><td><kbd>Enter</kbd></td><td>行を分ける（その行を確定）。箇条書き・番号・引用は次の行に続く</td></tr>
+        <tr><td><kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>箇条書き・番号の字下げ / 字上げ</td></tr>
+        <tr><td><kbd>Backspace</kbd>（記号の直後）</td><td>字上げ、または行頭の記号を外す</td></tr>
+      </table>
+      <div>Mac では <kbd>Ctrl</kbd> の代わりに <kbd>⌘</kbd> も使えます。書式の記号は訳文にもそのまま残ります。カーソルのない行では記号を隠して、書式だけを表示します。元に戻す（<kbd>Ctrl</kbd>+<kbd>Z</kbd>）には対応していません。</div>
       <div>どの言語のページに書いても、その行が原文になり、残り2言語へ翻訳されます。行頭の記号は全言語で共通です。カーソルが別の行へ移ったとき、または入力が止まって設定の秒数がたったときに確定します。</div>
       <div><span class="legend"><span class="dot" style="background:var(--accent)"></span>翻訳中</span><span class="legend"><span class="dot" style="background:var(--warn)"></span>翻訳待ち・訳が古い</span><span class="legend"><span class="dot" style="background:var(--err)"></span>翻訳失敗</span>3言語並列では原文の行に色が付きます。</div>
     </div>

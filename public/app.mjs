@@ -1,5 +1,6 @@
 import { LANGS, ALL, parse, continuation, norm, textOf, verOf, lineOf, needsTranslation } from "./line.mjs";
 import { connect } from "./sync.mjs";
+import { parseInline, toggleWrap, insertLink } from "./inline.mjs";
 
 let sync = null;
 let blocks = [];               // [{id, d}] sorted by order
@@ -66,10 +67,23 @@ function renderBlock(div, text) {
     s.textContent = p.pre;
     div.append(s);
   }
-  if (p.body) div.append(document.createTextNode(p.body));
+  if (p.body) div.append(...inlineNodes(p.body));
   if (!text) div.append(document.createElement("br"));
   classify(div, p);
 }
+/* body -> text nodes and inline elements; the markers stay in the text (dimmed, hidden off the active line) */
+const INLINE_TAG = { strong: "strong", em: "em", del: "del", code: "code", link: "span" };
+function inlineNodes(body) {
+  return parseInline(body).map(tok => {
+    if (tok.type === "text") return document.createTextNode(tok.text);
+    const el = document.createElement(INLINE_TAG[tok.type]);
+    el.className = "il il-" + tok.type;
+    const mark = t => { const m = document.createElement("span"); m.className = "im"; m.textContent = t; return m; };
+    el.append(mark(tok.open), document.createTextNode(tok.inner), mark(tok.close));
+    return el;
+  });
+}
+
 function classify(div, p = parse(norm(div.textContent))) {
   for (const c of [...div.classList]) if (c.startsWith("k-") || /^l\d$/.test(c)) div.classList.remove(c);
   div.classList.add("k-" + p.kind, "l" + Math.min(2, p.lvl));
@@ -108,6 +122,50 @@ function placeCaret(div, n) {
   s.collapse(div, last && last.nodeName === "BR" ? div.childNodes.length - 1 : div.childNodes.length);
   setActive(div.parentNode, div);
 }
+/* text offset -> [node, offset] inside a block (same walk as placeCaret) */
+function pointAt(div, n) {
+  const w = document.createTreeWalker(div, NodeFilter.SHOW_TEXT);
+  let t, left = n;
+  while ((t = w.nextNode())) { if (left <= t.length) return [t, left]; left -= t.length; }
+  return [div, div.childNodes.length];
+}
+function placeSelection(div, a, b) {
+  const s = getSelection();
+  const [na, oa] = pointAt(div, a), [nb, ob] = pointAt(div, b);
+  s.setBaseAndExtent(na, oa, nb, ob);
+  setActive(div.parentNode, div);
+}
+/* selection as offsets inside one block, or null when it spans blocks */
+function selectionInfo(ed) {
+  const s = getSelection();
+  if (!s.rangeCount) return null;
+  const r = s.getRangeAt(0);
+  const div = blockOfNode(ed, r.startContainer);
+  if (!div || blockOfNode(ed, r.endContainer) !== div) return null;
+  const off = (node, o) => { const x = document.createRange(); x.selectNodeContents(div); x.setEnd(node, o); return norm(x.toString()).length; };
+  return { div, a: off(r.startContainer, r.startOffset), b: off(r.endContainer, r.endOffset) };
+}
+
+/* Ctrl/Cmd + B, I, Shift+X, `, K (the portfolio editor's keys, same as Obsidian) */
+const FORMAT_KEYS = { b: "**", i: "*", x: "~~", "`": "`", k: "link" };
+function onFormatKey(ed, e) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return false;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const what = FORMAT_KEYS[k];
+  if (!what || (k === "x") !== e.shiftKey && k !== "`") return false;
+  e.preventDefault();
+  const c = selectionInfo(ed);
+  if (!c) return true;
+  const text = norm(c.div.textContent);
+  const pre = parse(text).pre.length;
+  const a = Math.max(pre, c.a), b = Math.max(a, c.b);          // never wrap the line marker
+  const r = what === "link" ? insertLink(text, a, b) : toggleWrap(text, a, b, what);
+  renderBlock(c.div, r.text);
+  placeSelection(c.div, r.a, r.b);
+  changed(ed);
+  return true;
+}
+
 function setText(div, text, caretAt) {
   renderBlock(div, text);
   if (caretAt != null) placeCaret(div, Math.max(0, Math.min(caretAt, text.length)));
@@ -159,6 +217,7 @@ function makeEditor(lang) {
   ed.addEventListener("beforeinput", e => {
     const t = e.inputType;
     if (t === "historyUndo" || t === "historyRedo" || t === "insertFromDrop") { e.preventDefault(); return; }
+    if (t.startsWith("format")) { e.preventDefault(); return; }          // browser rich-text formatting: lines are plain Markdown text
     if (t === "insertParagraph" || t === "insertLineBreak") { e.preventDefault(); onEnter(ed); return; }
     if (t === "insertFromPaste") {
       const txt = e.dataTransfer ? e.dataTransfer.getData("text/plain") : "";
@@ -169,7 +228,10 @@ function makeEditor(lang) {
   ed.addEventListener("input", () => changed(ed));
   ed.addEventListener("compositionstart", () => { composing = true; clearTimeout(idleTimer); });
   ed.addEventListener("compositionend", () => { composing = false; changed(ed); });
-  ed.addEventListener("keydown", e => { if (e.key === "Tab" && !e.isComposing) onTab(ed, e); });
+  ed.addEventListener("keydown", e => {
+    if (onFormatKey(ed, e)) return;
+    if (e.key === "Tab" && !e.isComposing) onTab(ed, e);
+  });
   ed.addEventListener("focusout", () => setActive(ed, null));
   return ed;
 }
@@ -257,7 +319,7 @@ function pasteText(ed, raw) {
 /* keep the editor as a flat list of line divs with unique ids; report deleted lines */
 function reconcile(ed) {
   const s = getSelection();
-  const an = s.anchorNode, ao = s.anchorOffset;
+  const an = s.anchorNode, ao = s.anchorOffset, fn = s.focusNode, fo = s.focusOffset;
   let stray = [];
   const wrap = before => {
     if (!stray.length) return;
@@ -274,7 +336,9 @@ function reconcile(ed) {
     } else stray.push(n);
   }
   wrap(null);
-  if (an && an.isConnected) { try { s.collapse(an, ao); } catch {} }
+  if (an && an.isConnected) {            // keep a selection, not just the caret (Ctrl+B twice must unwrap)
+    try { if (fn && fn.isConnected) s.setBaseAndExtent(an, ao, fn, fo); else s.collapse(an, ao); } catch {}
+  }
 
   const seen = new Set();
   for (const d of ed.children) {

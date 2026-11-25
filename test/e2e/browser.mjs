@@ -88,6 +88,87 @@ await B.click("text=削除する");
 await sleep(800);
 ok((await colText(A, "ja")).filter(t => t.trim()).length <= 1, "clear all reaches A");
 
+// inline formatting: Ctrl+B / I / Shift+X / ` / K (the portfolio editor's keys)
+{
+  const ed = '.ed[data-lang="ja"]';
+  const last = () => A.$(`${ed} > .blk:last-child`);
+  const raw = async () => (await (await last()).textContent()).replace(/\u00a0/g, " ");
+  async function freshLine() {
+    await (await last()).click();
+    await A.keyboard.press("End");
+    for (let i = 0; i < 3 && (await raw()).trim(); i++) await A.keyboard.press("Enter");
+  }
+  const sel = () => A.evaluate(() => String(getSelection()));
+  const left = async (n, shift = false) => { for (let i = 0; i < n; i++) await A.keyboard.press((shift ? "Shift+" : "") + "ArrowLeft"); };
+
+  await freshLine();
+  await A.keyboard.type("予算を確認する");
+  await left(5); await left(2, true);
+  ok(await sel() === "予算", "selected 予算");
+  await A.keyboard.press("Control+b");
+  ok(await raw() === "**予算**を確認する" && await sel() === "予算", "Ctrl+B wraps the selection, keeps it selected: " + await raw());
+  await A.keyboard.press("Control+b");
+  ok(await raw() === "予算を確認する", "Ctrl+B again unwraps: " + await raw());
+  await A.keyboard.press("Control+b");
+  await A.keyboard.press("End");
+  await A.keyboard.press("Control+i");
+  await A.keyboard.type("案");
+  ok(await raw() === "**予算**を確認する*案*", "Ctrl+I with no selection puts the caret between the markers: " + await raw());
+  await A.keyboard.press("Control+u");
+  ok(await raw() === "**予算**を確認する*案*", "Ctrl+U changes nothing");
+  const idBold = await (await last()).getAttribute("data-id");
+
+  await freshLine();
+  await A.keyboard.type("月曜日");
+  await left(3, true);
+  await A.keyboard.press("Control+Shift+x");
+  await A.keyboard.press("End");
+  await A.keyboard.type("水曜日に変更");
+  ok(await raw() === "~~月曜日~~水曜日に変更", "Ctrl+Shift+X strikes through: " + await raw());
+
+  await freshLine();
+  await A.keyboard.type("npm test を実行");
+  await left(4); await left(8, true);
+  await A.keyboard.press("Control+`");
+  ok(await raw() === "`npm test` を実行", "Ctrl+` makes code: " + await raw());
+
+  await freshLine();
+  await A.keyboard.type("議事録を見る");
+  await left(3); await left(3, true);
+  await A.keyboard.press("Control+k");
+  await A.keyboard.type("https://example.com");
+  ok(await raw() === "[議事録](https://example.com)を見る", "Ctrl+K makes a link, caret in the URL: " + await raw());
+
+  await freshLine();
+  await A.keyboard.type("- 項目");
+  await A.keyboard.press("Shift+Home");
+  await A.keyboard.press("Control+b");
+  ok(await raw() === "- **項目**", "the line marker is never wrapped: " + await raw());
+  await A.keyboard.press("End");
+  await A.keyboard.press("Enter");
+  await A.keyboard.press("Enter");          // leave the list
+  await sleep(800);
+
+  // display: off the active line the markers hide and the formatting shows; on it the markers show
+  const look = (p, id) => p.evaluate(([ed, id]) => {
+    const d = document.querySelector(`${ed} > .blk[data-id="${id}"]`);
+    if (!d) return null;
+    const st = d.querySelector("strong.il-strong"), em = d.querySelector("em.il-em"), im = d.querySelector(".im");
+    return { text: d.textContent, strong: st && st.textContent.replace(/\*/g, ""), em: em && em.textContent.replace(/\*/g, ""),
+      weight: st && getComputedStyle(st.childNodes[1].parentNode).fontWeight, markShown: im && getComputedStyle(im).display !== "none" };
+  }, [ed, id]);
+  const onA = await look(A, idBold);
+  ok(onA && onA.strong === "予算" && onA.em === "案" && Number(onA.weight) >= 600 && onA.markShown === false, "formatted display off the active line: " + JSON.stringify(onA));
+  const onB = await look(B, idBold);
+  ok(onB && onB.text === "**予算**を確認する*案*" && onB.strong === "予算", "the other page gets the raw Markdown and shows it formatted");
+  await A.click(`${ed} > .blk[data-id="${idBold}"]`);
+  await sleep(200);
+  ok((await look(A, idBold)).markShown === true, "markers show on the active line");
+  ok(await A.$eval(ed, e => !e.querySelector("b,i,u,font,span[style]")), "no browser rich-text markup in the editor");
+  const help = await A.textContent(".help");
+  ok(help.includes("ショートカット") && help.includes("Ctrl+B") || /Ctrl\s*\+\s*B/.test(help), "help lists the shortcuts");
+}
+
 // theme: follows the OS by default; the select fixes light or dark and is remembered
 {
   const LIGHT = "rgb(238, 241, 244)", DARK = "rgb(15, 18, 23)";
