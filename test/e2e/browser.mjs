@@ -88,19 +88,26 @@ await B.click("text=削除する");
 await sleep(800);
 ok((await colText(A, "ja")).filter(t => t.trim()).length <= 1, "clear all reaches A");
 
-// theme: light by default (even if the OS prefers dark), the button switches and is remembered
+// theme: follows the OS by default; the select fixes light or dark and is remembered
 {
+  const LIGHT = "rgb(238, 241, 244)", DARK = "rgb(15, 18, 23)";
   const ctx = await browser.newContext({ colorScheme: "dark" });
   const P = await ctx.newPage();
   await P.goto("http://127.0.0.1:8791/?as=carol#ja");
   const bg = () => P.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  ok(await P.getAttribute("html", "data-theme") === "light" && await bg() === "rgb(238, 241, 244)", "light theme by default under OS dark");
-  await P.click("#btn-theme");
-  ok(await P.getAttribute("html", "data-theme") === "dark" && await bg() === "rgb(15, 18, 23)" && await P.textContent("#btn-theme") === "ライトにする", "button switches to dark");
+  ok(await P.inputValue("#opt-theme") === "auto" && await bg() === DARK, "OS dark -> dark by default");
+  await P.emulateMedia({ colorScheme: "light" });
+  ok(await bg() === LIGHT, "OS light -> light by default");
+  await P.selectOption("#opt-theme", "dark");
+  ok(await bg() === DARK, "select dark overrides OS light");
   await P.reload();
-  ok(await P.getAttribute("html", "data-theme") === "dark", "dark theme remembered after reload");
-  await P.click("#btn-theme");
-  ok(await P.getAttribute("html", "data-theme") === "light", "button switches back to light");
+  ok(await P.inputValue("#opt-theme") === "dark" && await bg() === DARK, "dark choice remembered after reload");
+  await P.emulateMedia({ colorScheme: "dark" });
+  await P.selectOption("#opt-theme", "light");
+  ok(await bg() === LIGHT, "select light overrides OS dark");
+  await P.selectOption("#opt-theme", "auto");
+  await P.reload();
+  ok(await P.inputValue("#opt-theme") === "auto" && await bg() === DARK, "back to OS after choosing auto");
   await ctx.close();
 }
 

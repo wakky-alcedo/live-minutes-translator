@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja" data-theme="light">
+<html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -11,9 +11,9 @@
 html, body { margin: 0; }
 [hidden] { display: none !important; }
 /* Layout: sticky control bar; below it one paper sheet per language (side by side in the 3-language view), lines aligned across sheets. */
-/* light is the default; [data-theme="dark"] is set by theme.js from the header button */
+/* theme: follows the OS unless the viewer picks light or dark (theme.js sets data-theme then) */
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   --paper: #eef1f4;
   --surface: #ffffff;
   --ink: #18202c;
@@ -40,6 +40,24 @@ html, body { margin: 0; }
   --gut: 18px;
   --ind: 1.5em;
 }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #0f1217;
+    --surface: #181c24;
+    --ink: #e5e8ee;
+    --muted: #98a1b3;
+    --line: #2b313d;
+    --accent: #93a3ff;
+    --ja: #f08b5e;
+    --en: #6db3ef;
+    --zh: #52c39b;
+    --warn: #e0a84a;
+    --err: #ff8a7a;
+    --src-bg: #20273a;
+  }
+}
+:root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] {
   color-scheme: dark;
   --paper: #0f1217;
@@ -212,9 +230,15 @@ main { padding-block: 4px 60px; display: grid; gap: 18px; }
             <option value="0">しない</option>
           </select>
         </label>
+        <label for="opt-theme">表示
+          <select id="opt-theme">
+            <option value="auto">OSに合わせる</option>
+            <option value="light">ライト</option>
+            <option value="dark">ダーク</option>
+          </select>
+        </label>
       </div>
       <span class="spacer"></span>
-      <button class="btn" id="btn-theme" type="button" aria-pressed="false">ダークにする</button>
       <button class="btn" id="btn-export" type="button" hidden>Markdownで保存</button>
       <span id="clear-zone"><button class="btn danger" id="btn-clear" type="button">すべて削除</button></span>
     </div>
