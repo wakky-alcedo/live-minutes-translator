@@ -71,7 +71,8 @@ const off = await A.textContent("#notices");
 ok(/接続が切れ|再接続/.test(off), "A shows the disconnected notice: " + off.slice(0, 40));
 ok((await A.textContent("#summary")).includes("未送信"), "A shows unsent count");
 await startServer();
-await sleep(3500);
+// reconnect backoff grows up to 10 s, so wait for the result instead of a fixed time
+for (let t = 0; t < 30 && !((await colText(B, "ja")).some(t => t.endsWith("オフライン中に書いた行")) && !(await A.textContent("#summary")).includes("未送信")); t++) await sleep(500);
 ok((await colText(B, "ja")).some(t => t.endsWith("オフライン中に書いた行")), "line written offline reaches B after reconnect");
 ok(!(await A.textContent("#summary")).includes("未送信"), "outbox drained");
 
@@ -86,6 +87,22 @@ await B.click("#btn-clear");
 await B.click("text=削除する");
 await sleep(800);
 ok((await colText(A, "ja")).filter(t => t.trim()).length <= 1, "clear all reaches A");
+
+// theme: light by default (even if the OS prefers dark), the button switches and is remembered
+{
+  const ctx = await browser.newContext({ colorScheme: "dark" });
+  const P = await ctx.newPage();
+  await P.goto("http://127.0.0.1:8791/?as=carol#ja");
+  const bg = () => P.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  ok(await P.getAttribute("html", "data-theme") === "light" && await bg() === "rgb(238, 241, 244)", "light theme by default under OS dark");
+  await P.click("#btn-theme");
+  ok(await P.getAttribute("html", "data-theme") === "dark" && await bg() === "rgb(15, 18, 23)" && await P.textContent("#btn-theme") === "ライトにする", "button switches to dark");
+  await P.reload();
+  ok(await P.getAttribute("html", "data-theme") === "dark", "dark theme remembered after reload");
+  await P.click("#btn-theme");
+  ok(await P.getAttribute("html", "data-theme") === "light", "button switches back to light");
+  await ctx.close();
+}
 
 ok(!errs.length, "no page errors " + errs.join(" | "));
 await browser.close();
