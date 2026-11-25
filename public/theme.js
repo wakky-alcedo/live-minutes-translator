@@ -1,21 +1,25 @@
-/* Theme: follows the OS by default; the header select can fix it to light or dark (kept per browser).
-   Loaded as a classic script in <head> so a saved choice applies before the first paint. */
+/* Theme switch. When the page opens: the saved choice if there is one, otherwise the OS setting
+   at that moment (later OS changes do not switch an open page). Flipping the switch saves the
+   choice for later visits (per browser). Classic script in <head>: applies before the first paint. */
 (function () {
   var KEY = "sangengo:theme", root = document.documentElement;
-  function get() { try { var t = localStorage.getItem(KEY); return t === "light" || t === "dark" ? t : "auto"; } catch (e) { return "auto"; } }
-  function apply(t) {
-    if (t === "auto") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", t);
-    var s = document.getElementById("opt-theme");
-    if (s) s.value = t;
+  function initial() {
+    try { var t = localStorage.getItem(KEY); if (t === "light" || t === "dark") return t; } catch (e) {}
+    return window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   }
-  apply(get());
+  function apply(t) {
+    root.setAttribute("data-theme", t);
+    var b = document.getElementById("opt-theme");
+    if (b) b.setAttribute("aria-checked", String(t === "dark"));
+  }
+  apply(initial());
   document.addEventListener("DOMContentLoaded", function () {
-    var s = document.getElementById("opt-theme");
-    if (!s) return;
-    apply(get());
-    s.addEventListener("change", function () {
-      var t = s.value === "light" || s.value === "dark" ? s.value : "auto";
-      try { if (t === "auto") localStorage.removeItem(KEY); else localStorage.setItem(KEY, t); } catch (e) {}
+    var b = document.getElementById("opt-theme");
+    if (!b) return;
+    apply(root.getAttribute("data-theme"));
+    b.addEventListener("click", function () {
+      var t = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      try { localStorage.setItem(KEY, t); } catch (e) {}
       apply(t);
     });
   });

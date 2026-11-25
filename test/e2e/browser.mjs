@@ -169,26 +169,33 @@ ok((await colText(A, "ja")).filter(t => t.trim()).length <= 1, "clear all reache
   ok(help.includes("ショートカット") && help.includes("Ctrl+B") || /Ctrl\s*\+\s*B/.test(help), "help lists the shortcuts");
 }
 
-// theme: follows the OS by default; the select fixes light or dark and is remembered
+// theme switch: the OS setting when the page opens (no saved choice), the saved choice after a flip
 {
   const LIGHT = "rgb(238, 241, 244)", DARK = "rgb(15, 18, 23)";
   const ctx = await browser.newContext({ colorScheme: "dark" });
   const P = await ctx.newPage();
   await P.goto("http://127.0.0.1:8791/?as=carol#ja");
   const bg = () => P.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  ok(await P.inputValue("#opt-theme") === "auto" && await bg() === DARK, "OS dark -> dark by default");
+  const on = () => P.getAttribute("#opt-theme", "aria-checked");
+  ok(await bg() === DARK && await on() === "true", "opens dark when the OS is dark");
   await P.emulateMedia({ colorScheme: "light" });
-  ok(await bg() === LIGHT, "OS light -> light by default");
-  await P.selectOption("#opt-theme", "dark");
-  ok(await bg() === DARK, "select dark overrides OS light");
+  await sleep(300);
+  ok(await bg() === DARK, "an open page does not follow later OS changes");
   await P.reload();
-  ok(await P.inputValue("#opt-theme") === "dark" && await bg() === DARK, "dark choice remembered after reload");
+  ok(await bg() === LIGHT && await on() === "false", "reopened with the OS light and no choice saved: light");
+  await P.click("#opt-theme");
+  await sleep(300);
+  const knob = await P.$eval("#opt-theme .knob", k => getComputedStyle(k).transform);
+  ok(await bg() === DARK && await on() === "true" && knob !== "none", "the switch turns dark and the knob slides: " + knob);
+  await P.reload();
+  ok(await bg() === DARK && await on() === "true", "saved dark wins over the OS light on the next open");
+  await P.keyboard.press("Tab");
+  await P.focus("#opt-theme");
+  await P.keyboard.press("Space");
+  await sleep(200);
   await P.emulateMedia({ colorScheme: "dark" });
-  await P.selectOption("#opt-theme", "light");
-  ok(await bg() === LIGHT, "select light overrides OS dark");
-  await P.selectOption("#opt-theme", "auto");
   await P.reload();
-  ok(await P.inputValue("#opt-theme") === "auto" && await bg() === DARK, "back to OS after choosing auto");
+  ok(await bg() === LIGHT && await on() === "false", "saved light (by keyboard) wins over the OS dark");
   await ctx.close();
 }
 

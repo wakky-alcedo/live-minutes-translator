@@ -11,7 +11,8 @@
 html, body { margin: 0; }
 [hidden] { display: none !important; }
 /* Layout: sticky control bar; below it one paper sheet per language (side by side in the 3-language view), lines aligned across sheets. */
-/* theme: follows the OS unless the viewer picks light or dark (theme.js sets data-theme then) */
+/* theme: theme.js always sets data-theme (saved choice, else the OS setting when the page opens);
+   the media query below only matters if scripts do not run */
 :root {
   color-scheme: light dark;
   --paper: #eef1f4;
@@ -117,6 +118,12 @@ h1 .tri { font-family: var(--f-mono); font-size: var(--t-xs); font-weight: 500; 
 .dot.ja { background: var(--ja); } .dot.en { background: var(--en); } .dot.zh { background: var(--zh); }
 .opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: var(--t-sm); color: var(--muted); }
 .opts label { display: inline-flex; align-items: center; gap: 6px; }
+.switch { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 2px 0; cursor: pointer; color: var(--muted); font-size: var(--t-sm); }
+.switch .track { position: relative; width: 34px; height: 20px; border-radius: 10px; background: var(--line); transition: background .18s; flex: none; }
+.switch .knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / .3); transition: transform .18s; }
+.switch[aria-checked="true"] .track { background: var(--accent); }
+.switch[aria-checked="true"] .knob { transform: translateX(14px); }
+.switch:focus-visible .track { outline: 2px solid var(--accent); outline-offset: 2px; }
 .opts select { background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; font-size: var(--t-sm); }
 .btn {
   background: var(--surface); border: 1px solid var(--line); border-radius: 5px;
@@ -238,13 +245,9 @@ main { padding-block: 4px 60px; display: grid; gap: 18px; }
             <option value="0">しない</option>
           </select>
         </label>
-        <label for="opt-theme">表示
-          <select id="opt-theme">
-            <option value="auto">OSに合わせる</option>
-            <option value="light">ライト</option>
-            <option value="dark">ダーク</option>
-          </select>
-        </label>
+        <button class="switch" id="opt-theme" type="button" role="switch" aria-checked="false" aria-label="ダークモード">
+          <span class="track" aria-hidden="true"><span class="knob"></span></span>ダーク
+        </button>
       </div>
       <span class="spacer"></span>
       <button class="btn" id="btn-export" type="button" hidden>Markdownで保存</button>
