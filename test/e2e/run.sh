@@ -1,8 +1,16 @@
 #!/bin/sh
-# Browser test (two pages, sync, offline outbox, export, clear) in the official Playwright image.
-# Usage: test/e2e/run.sh        Needs Docker. Uses the dev listener (no login) inside the container only.
+# Browser tests in the official Playwright image (repo mounted read-only at /app).
+#   test/e2e/run.sh             UI: two pages, sync, offline outbox, export, clear, theme. No LLM, no login.
+#   test/e2e/run.sh translate   Translation against the real LLM (the llm container must be up).
+#                               Uses the host network to reach llama-server on 127.0.0.1:8080;
+#                               the test app and its LLM proxy listen on 127.0.0.1:8795 / 8796.
 set -e
 cd "$(dirname "$0")/../.."
-docker run --rm --init -v "$PWD":/app:ro -w /tmp mcr.microsoft.com/playwright:v1.56.1-noble \
-  sh -c 'mkdir -p /tmp/e2e && cd /tmp/e2e && npm init -y >/dev/null && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i -s playwright@1.56.1 >/dev/null && cp /app/test/e2e/browser.mjs . && node browser.mjs' \
+case "${1:-ui}" in
+  ui)        script=browser.mjs;   net="" ;;
+  translate) script=translate.mjs; net="--network host" ;;
+  *) echo "usage: $0 [ui|translate]" >&2; exit 2 ;;
+esac
+docker run --rm --init $net -e LLM_PROFILE -e LLM_UPSTREAM -v "$PWD":/app:ro -w /tmp mcr.microsoft.com/playwright:v1.56.1-noble \
+  sh -c "mkdir -p /tmp/e2e && cd /tmp/e2e && npm init -y >/dev/null && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i -s playwright@1.56.1 >/dev/null && cp /app/test/e2e/$script . && node $script" \
   | grep -E '^(PASS|FAIL|  )'
