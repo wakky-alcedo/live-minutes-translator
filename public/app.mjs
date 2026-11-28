@@ -1,4 +1,5 @@
-import { LANGS, ALL, parse, continuation, norm, textOf, verOf, lineOf, needsTranslation } from "./line.mjs";
+import { LANGS, ALL, parse, continuation, norm, textOf, verOf, lineOf, needsTranslation, imageOf, imageBody } from "./line.mjs";
+import { zip } from "./zip.mjs";
 import { connect } from "./sync.mjs";
 import { parseInline, toggleWrap, insertLink, linkUrlAt } from "./inline.mjs";
 import { t, uiLang, setUiLang, applyStatic } from "./i18n.mjs";
@@ -8,7 +9,7 @@ let blocks = [];               // [{id, d}] sorted by order
 let blocksById = new Map();
 let loaded = false, composing = false;
 let status = new Map();        // id -> {busy: ver|null, fail: {ver, msg}|null}, from the server
-let limits = { maxLineChars: 500 };
+let limits = { maxLineChars: 500, maxImageBytes: 5 * 1024 * 1024 };
 let builtFor = "";
 let idleTimer = 0;
 
@@ -68,8 +69,11 @@ function renderBlock(div, text) {
     s.textContent = p.pre;
     div.append(s);
   }
-  if (p.body) div.append(...inlineNodes(p.body));
+  const img = imageOf(p.body);
+  if (img) div.append(...imageNodes(img, p.body));
+  else if (p.body) div.append(...inlineNodes(p.body));
   if (!text) div.append(document.createElement("br"));
+  div.classList.toggle("has-img", !!img);
   classify(div, p);
 }
 /* body -> text nodes and inline elements; the markers stay in the text (dimmed, hidden off the active line) */
@@ -84,6 +88,17 @@ function inlineNodes(body) {
     el.append(mark(tok.open), document.createTextNode(tok.inner), mark(tok.close));
     return el;
   });
+}
+
+/* an image line: its Markdown text (shown only while the line is active, so it can be deleted) and the image */
+function imageNodes(name, body) {
+  const src = document.createElement("span");
+  src.className = "imsrc"; src.textContent = body;
+  const im = document.createElement("img");
+  im.className = "pimg"; im.alt = ""; im.draggable = false; im.contentEditable = "false";
+  im.addEventListener("load", () => syncHeights(), { once: true });
+  im.src = "img/" + name;
+  return [src, im];
 }
 
 function classify(div, p = parse(norm(div.textContent))) {
@@ -241,8 +256,10 @@ function makeEditor(lang) {
       const txt = e.dataTransfer ? e.dataTransfer.getData("text/plain") : "";
       e.preventDefault(); pasteText(ed, txt); return;
     }
-    if (t === "deleteContentBackward" && onBackspace(ed)) e.preventDefault();
+    if (t === "deleteContentBackward" && onBackspace(ed)) { e.preventDefault(); return; }
+    if ((t === "deleteContentBackward" || t === "deleteContentForward") && onDeleteImage(ed)) e.preventDefault();
   });
+  ed.addEventListener("paste", e => onPaste(ed, e));      // images; text goes through beforeinput
   ed.addEventListener("input", () => changed(ed));
   ed.addEventListener("compositionstart", () => { composing = true; clearTimeout(idleTimer); });
   ed.addEventListener("compositionend", () => { composing = false; changed(ed); });
@@ -251,6 +268,14 @@ function makeEditor(lang) {
     if (e.key === "Tab" && !e.isComposing) onTab(ed, e);
   });
   ed.addEventListener("click", e => onLinkClick(ed, e));
+  ed.addEventListener("mousedown", e => {               // a click on an image puts the caret on its line
+    const im = e.target.closest && e.target.closest("img.pimg");
+    if (!im || e.button !== 0 || !ed.contains(im)) return;
+    e.preventDefault();
+    const div = im.parentNode;
+    if (document.activeElement !== ed) ed.focus({ preventScroll: true });
+    placeCaret(div, norm(div.textContent).length);
+  });
   ed.addEventListener("focusout", () => setActive(ed, null));
   return ed;
 }
@@ -301,6 +326,15 @@ function onBackspace(ed) {
   return true;
 }
 
+/* Backspace / Delete on an image line removes the image (the whole line), not one character of its text */
+function onDeleteImage(ed) {
+  const c = selectionInfo(ed);
+  if (!c || !imageOf(parse(norm(c.div.textContent)).body)) return false;
+  setText(c.div, "", 0);
+  changed(ed);
+  return true;
+}
+
 function onTab(ed, e) {
   const c = caretInfo(ed);
   if (!c) return;
@@ -332,6 +366,54 @@ function pasteText(ed, raw) {
     last = nd;
   }
   placeCaret(last, lines[lines.length - 1].length);
+  changed(ed);
+}
+
+/* Pasted images: uploaded to the server, then each becomes a line of its own ( ![](img/<name>) ).
+   When the clipboard also has plain text (cells copied from a spreadsheet carry a picture too),
+   the text wins. */
+function onPaste(ed, e) {
+  const dt = e.clipboardData;
+  if (!dt || dt.getData("text/plain")) return;
+  const files = [...dt.files].filter(f => f.type.startsWith("image/"));
+  if (!files.length) return;
+  e.preventDefault();
+  const c = caretInfo(ed);
+  if (c) pasteImages(ed, c.div, files);
+}
+async function uploadImage(file) {
+  if (file.size > limits.maxImageBytes) return { code: "img_too_big" };
+  try {
+    const r = await fetch("/api/img", { method: "POST", body: file, headers: { "content-type": file.type || "application/octet-stream" },
+      credentials: "same-origin", redirect: "manual", cache: "no-store" });
+    if (r.type === "opaqueredirect" || r.status === 401) return { code: "img_expired" };
+    const j = await r.json().catch(() => ({}));
+    return r.ok && j.name ? { name: j.name } : { code: j.code || "img_failed" };
+  } catch { return { code: "img_failed" }; }
+}
+async function pasteImages(ed, at, files) {
+  notice("img", t("img.uploading"));
+  const names = [];
+  let err = null;
+  for (const f of files) {
+    const r = await uploadImage(f);
+    if (r.name) names.push(r.name); else err = err || r.code;
+  }
+  notice("img", null);
+  if (err) {
+    notice("imgerr", err === "img_too_big" ? t("err.img_too_big", Math.round(limits.maxImageBytes / 1048576)) : t("err." + err), "err");
+    setTimeout(() => notice("imgerr", null), 8000);
+  }
+  if (!names.length || !ed.isConnected) return;
+  // an empty line keeps the caret below the images; after a line with text, the images follow it
+  const slot = at.isConnected ? at : ed.lastElementChild;
+  const empty = !norm(slot.textContent).trim();
+  let ref = slot;
+  for (const n of names) {
+    const d = makeBlock(rid());
+    renderBlock(d, imageBody(n));
+    if (empty) slot.before(d); else { ref.after(d); ref = d; }
+  }
   changed(ed);
 }
 
@@ -456,6 +538,7 @@ function applyStatus(ed, div) {
     return;
   }
   const d = b.d;
+  if (imageOf(body)) return;                        // images are not translated
   if (d.src === lang) { div.classList.add("is-src"); div.title = t("st.src", lang); return; }
   const from = d.src;
   const st = status.get(b.id) || {};
@@ -612,14 +695,34 @@ function markdownFor(lang) {
   });
   return out + "\n";
 }
+/* .md alone, or a .zip with the .md and an img/ folder when the exported text has images */
 document.getElementById("btn-export").onclick = async () => {
   const cols = columns();
   const data = cols.length > 1
     ? cols.map(l => `<!-- ${LANGS[l].label} -->\n\n` + markdownFor(l)).join("\n---\n\n")
     : markdownFor(cols[0]);
-  const name = cols.length > 1 ? "minutes-ja-en-zh.md" : `minutes-${cols[0]}.md`;
+  const base = cols.length > 1 ? "minutes-ja-en-zh" : `minutes-${cols[0]}`;
+  const imgs = [...new Set(blocks.flatMap(b => cols.map(l => imageOf(textOf(b.d, l))).filter(Boolean)))];
+  let blob = new Blob([data], { type: "text/markdown;charset=utf-8" }), name = base + ".md";
+  if (imgs.length) {
+    const btn = document.getElementById("btn-export");
+    btn.disabled = true;
+    try {
+      const files = [{ name: base + ".md", data: new TextEncoder().encode(data) }];
+      for (const n of imgs) {
+        const r = await fetch("img/" + n, { credentials: "same-origin", redirect: "manual" });
+        if (!r.ok) throw new Error("img");
+        files.push({ name: "img/" + n, data: new Uint8Array(await r.arrayBuffer()) });
+      }
+      blob = new Blob([zip(files)], { type: "application/zip" }); name = base + ".zip";
+    } catch {
+      notice("export", t("err.img_export"), "err");
+      setTimeout(() => notice("export", null), 8000);
+      return;
+    } finally { btn.disabled = false; }
+  }
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([data], { type: "text/markdown;charset=utf-8" }));
+  a.href = URL.createObjectURL(blob);
   a.download = name;
   document.body.append(a);
   a.click();
