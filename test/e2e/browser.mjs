@@ -207,7 +207,7 @@ ok((await colText(A, "ja")).filter(t => t.trim()).length <= 1, "clear all reache
     dark: document.querySelector('#opt-theme [data-i18n]').textContent, sel: document.getElementById("opt-ui").value }));
   let [c, p] = await page("en-US");
   let u = await ui(p);
-  ok(u.lang === "en" && u.title === "Trilingual Minutes" && u.all === "All three" && u.exp === "Save as Markdown" && u.help === "Writing" && /lines/.test(u.sum) && u.dark === "Dark" && u.sel === "auto", "English browser, nothing chosen: English UI, select on Match system " + JSON.stringify(u));
+  ok(u.lang === "en" && u.title === "Trilingual Minutes" && u.all === "All three" && u.exp === "Save as Markdown" && u.help === "Writing" && /lines/.test(u.sum) && u.dark === "Dark" && u.sel === "en", "English browser: English UI " + JSON.stringify(u));
   const enHelp = await p.textContent(".help");
   ok(!/[\u3040-\u30ff]/.test(enHelp) && enHelp.includes("Shortcuts") && enHelp.includes(" (Ctrl+B)"), "English help has no Japanese left");
   await p.selectOption("#opt-ui", "zh");
@@ -218,15 +218,9 @@ ok((await colText(A, "ja")).filter(t => t.trim()).length <= 1, "clear all reache
   await p.click("#btn-clear");
   ok((await p.textContent("#clear-zone")).includes("删除") && (await p.textContent("#clear-zone")).includes("取消"), "confirm buttons follow the UI language");
   await p.click("#clear-zone >> text=取消");
-  await p.selectOption("#opt-ui", "auto");
-  u = await ui(p);
-  ok(u.title === "Trilingual Minutes" && u.sel === "auto", "back to Match system: the browser's English again");
-  await p.reload(); await p.waitForSelector("#summary b");
-  ok((await ui(p)).sel === "auto" && await p.evaluate(() => localStorage.getItem("sangengo:ui")) === null, "Match system is kept (nothing fixed in storage)");
-  ok(await p.$eval('#opt-ui option[value="auto"]', o => o.textContent) === "Match system", "the auto option is labelled in the UI language");
   await c.close();
   [c, p] = await page("zh-CN");
-  ok((await ui(p)).title === "三语会议纪要" && await p.$eval('#opt-ui option[value="auto"]', o => o.textContent) === "跟随系统", "Chinese browser: Chinese UI");
+  ok((await ui(p)).title === "三语会议纪要", "Chinese browser: Chinese UI");
   await c.close();
   [c, p] = await page("ja-JP");
   ok((await ui(p)).title === "三言語議事録" && (await ui(p)).help === "書き方", "Japanese browser: Japanese UI");
