@@ -54,6 +54,14 @@
       "user_file": "prompts/minutes-json.txt",
       "params": { "temperature": 0.3, "top_p": 0.8, "top_k": 20, "chat_template_kwargs": { "enable_thinking": false } },
       "max_tokens": 768
+    },
+    "google-v2": {
+      "about": "Google Cloud Translation Basic (v2), neural MT. NOT local: the line text goes to Google. Needs GOOGLE_TRANSLATE_API_KEY (an API key restricted to the Cloud Translation API). No context lines.",
+      "mode": "google-v2",
+      "base_url": "https://translation.googleapis.com",
+      "key_env": "GOOGLE_TRANSLATE_API_KEY",
+      "lang_codes": { "zh": "zh-CN" },
+      "timeout_ms": 15000
     }
   }
 }

@@ -6,6 +6,8 @@
      chat-json    one call that returns {"en": "...", "zh": "..."} (JSON schema constrained)
      completion   one raw /completion call per target language (for prompt formats that
                   need special tokens)
+     google-v2    Google Cloud Translation Basic (v2), one call per target language; sends the
+                  text to Google (not local). Key from GOOGLE_TRANSLATE_API_KEY.
    Environment overrides: LLM_PROFILE, LLM_BASE_URL, LLM_MODEL, LLM_PROFILES_FILE, LLM_TIMEOUT_MS,
    LLM_WARMUP_MS.
    LLM_PROFILE=fake answers "[en] text" without a model (for development and tests).      */
@@ -35,7 +37,8 @@ export function loadProfile(cfgRoot, env = process.env) {
     system: read("system"),
     user: read("user"),
     prompt: read("prompt"),
-    baseUrl: (env.LLM_BASE_URL || p.base_url || "http://127.0.0.1:8080").replace(/\/+$/, ""),
+    // LLM_BASE_URL points at the local llama-server; a cloud API keeps its own URL
+    baseUrl: ((p.mode === "google-v2" ? env.GOOGLE_TRANSLATE_BASE_URL : env.LLM_BASE_URL) || p.base_url || "http://127.0.0.1:8080").replace(/\/+$/, ""),
     model: env.LLM_MODEL || p.model || "",
     timeoutMs: Number(env.LLM_TIMEOUT_MS) || p.timeout_ms || 60_000,
     warmupMs: Number(env.LLM_WARMUP_MS) || p.warmup_ms || 300_000,
@@ -108,6 +111,19 @@ async function chatOnce(p, vars, chars, extra = {}) {
   return { text: c?.message?.content ?? "", truncated: c?.finish_reason === "length" };
 }
 
+/* Google Cloud Translation, Basic (v2). Neural MT: no prompt, no context lines.
+   The key comes from the environment variable named by key_env and is sent as ?key=
+   (never logged: errors carry only a code). */
+async function googleOnce(p, vars) {
+  const key = process.env[p.key_env || "GOOGLE_TRANSLATE_API_KEY"] || "";
+  if (!key) throw err("unavailable");
+  const r = await post(p, "/language/translate/v2?key=" + encodeURIComponent(key), {
+    q: [vars.text], source: vars.src_code, target: vars.tgt_code, format: "text",
+  });
+  const t = r?.data?.translations?.[0]?.translatedText;
+  return { text: typeof t === "string" ? t : "", truncated: false };
+}
+
 async function completionOnce(p, vars, chars) {
   const r = await post(p, "/completion", {
     prompt: fill(p.prompt, vars), n_predict: maxTokens(p, chars), stream: false,
@@ -156,7 +172,8 @@ export function makeProfileTranslator(p) {
     if (!Object.keys(out).length) throw err("invalid_output");
     return out;
   }
-  const run = { "chat-single": j => perTarget(j, chatOnce), "completion": j => perTarget(j, completionOnce), "chat-json": asJson }[p.mode];
+  const run = { "chat-single": j => perTarget(j, chatOnce), "completion": j => perTarget(j, completionOnce), "chat-json": asJson,
+    "google-v2": j => perTarget(j, googleOnce) }[p.mode];
   if (!run) throw new Error(`unknown LLM mode "${p.mode}"`);
 
   /* Load the model before the first real line: llama-server loads it on the first request,
