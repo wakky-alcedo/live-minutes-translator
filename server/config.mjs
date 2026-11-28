@@ -48,6 +48,9 @@ export function loadConfig() {
       maxLines: int("MAX_LINES", 5000),
       ratePerMin: int("RATE_PER_MIN", 60),           // translations per person per minute
       maxPendingPerUser: int("MAX_PENDING_PER_USER", 50),
+      maxImageBytes: int("MAX_IMAGE_MB", 5) * 1024 * 1024,         // one pasted image
+      maxImageTotalBytes: int("MAX_IMAGE_TOTAL_MB", 2048) * 1024 * 1024,
+      imagesPerMin: int("IMAGES_PER_MIN", 30),        // uploads per person per minute
     },
 
     logSalt: env("LOG_SALT", "change-me"),

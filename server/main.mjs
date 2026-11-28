@@ -10,10 +10,11 @@ import { WebSocketServer } from "ws";
 import { loadConfig } from "./config.mjs";
 import { makeVerifier, originOk, logId, viaCloudflare, tailscaleIdent, originIs } from "./auth.mjs";
 import { openStore } from "./store.mjs";
+import { openImages, IMAGE_TYPES } from "./images.mjs";
 import { makeQueue } from "./queue.mjs";
 import { makeHub } from "./hub.mjs";
 import { makeTranslator } from "./llm/index.mjs";
-import { needsTranslation } from "../public/line.mjs";
+import { needsTranslation, IMG_NAME_RE } from "../public/line.mjs";
 
 export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet = false } = {}) {
   const log = rec => {
@@ -26,7 +27,13 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
   const store = openStore(cfg.dataDir);
   const translator = tr || await makeTranslator(cfg, log);
   let queue;
-  const hub = makeHub({ store, getQueue: () => queue, limits: cfg.limits, log });
+  const L = cfg.limits;
+  const images = openImages(cfg.dataDir, { maxBytes: L.maxImageBytes, maxTotalBytes: L.maxImageTotalBytes, ratePerMin: L.imagesPerMin, graceMs: L.imageGraceMs });
+  L.maxImageBytes = images.maxBytes;
+  const sweep = () => { try { const n = images.sweep(store.list()); if (n) log({ ev: "img_sweep", removed: n }); } catch (e) { log({ ev: "img_sweep_error", err: String(e?.message || e) }); } };
+  sweep();
+  const sweepTimer = setInterval(sweep, 60 * 60_000); sweepTimer.unref();
+  const hub = makeHub({ store, getQueue: () => queue, limits: cfg.limits, onClear: sweep, log });
   const ready = typeof translator.warmup === "function" ? translator.warmup({ log }) : null;   // lines wait until the model is loaded
   queue = makeQueue({ store, translator, limits: cfg.limits, ready, onStatus: hub.onStatus, onUpdate: hub.onUpdate, log });
   for (const r of store.list()) if (needsTranslation(r.d)) queue.enqueue(r.id, "system");   // resume after a restart
@@ -40,7 +47,7 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
       let ident;
       try { ident = await verify(req.headers); }
       catch { return deny(res, 401); }                  // nothing past this point runs without a valid token
-      serve(req, res, ident);
+      serve(req, res, ident, h => originOk(h, cfg.access.publicHostname));
     });
     server.on("upgrade", async (req, socket, head) => {
       if (pathOf(req) !== "/ws") return reject(socket, 404);
@@ -58,7 +65,7 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
     const server = http.createServer((req, res) => {
       const ident = viaCloudflare(req.headers) ? null : tailscaleIdent(req.headers, ts.allowed);
       if (!ident) return deny(res, 401);
-      serve(req, res, ident);
+      serve(req, res, ident, h => originIs(h, ts.hostname));
     });
     server.on("upgrade", (req, socket, head) => {
       const ident = viaCloudflare(req.headers) ? null : tailscaleIdent(req.headers, ts.allowed);
@@ -75,7 +82,7 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
     const devIdent = req => ({ sub: "dev:" + ((new URL(req.url, "http://x").searchParams.get("as") || "local").replace(/[^a-z0-9_-]/gi, "").slice(0, 20) || "local"), exp: 0 });
     const server = http.createServer((req, res) => {
       if (viaCloudflare(req.headers)) return deny(res, 401);
-      serve(req, res, devIdent(req));
+      serve(req, res, devIdent(req), h => devOrigins.has(h.origin));
     });
     server.on("upgrade", (req, socket, head) => {
       if (viaCloudflare(req.headers)) return reject(socket, 401);
@@ -96,9 +103,18 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
     });
   }
 
-  async function serve(req, res, ident) {
+  async function serve(req, res, ident, sameOrigin) {
     const path = pathOf(req);
+    if (path === "/api/img") return upload(req, res, ident, sameOrigin);
     if (req.method !== "GET" && req.method !== "HEAD") return deny(res, 405);
+    const img = path.startsWith("/img/") ? path.slice(5) : null;
+    if (img !== null) {
+      const buf = IMG_NAME_RE.test(img) ? await images.get(img) : null;
+      if (!buf) return deny(res, 404);
+      res.writeHead(200, { ...SEC_HEADERS, "content-type": IMAGE_TYPES[img.split(".").pop()], "content-length": buf.length,
+        "cache-control": "private, max-age=31536000, immutable", "content-security-policy": "default-src 'none'; sandbox" });
+      return res.end(req.method === "HEAD" ? undefined : buf);
+    }
     if (path === "/api/me") return send(res, 200, "application/json", JSON.stringify({ ok: true, exp: ident.exp || null }));
     const file = path === "/" ? "index.html" : (/^\/[a-z0-9_-]+\.(mjs|js|css|svg)$/.test(path) ? path.slice(1) : null);
     if (!file) return deny(res, 404);
@@ -109,14 +125,39 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
     } catch { deny(res, 404); }
   }
 
+  /* POST /api/img: the raw image bytes as the body -> {name}. Same login as everything else,
+     and the Origin must be our own page (another site cannot upload through a logged-in browser). */
+  async function upload(req, res, ident, sameOrigin) {
+    if (req.method !== "POST") return deny(res, 405);
+    if (!sameOrigin(req.headers)) { log({ ev: "img_bad_origin" }); return deny(res, 403); }
+    const max = images.maxBytes;
+    const fail = (status, code) => { if (!res.headersSent) send(res, status, "application/json", JSON.stringify({ ok: false, code })); };
+    if (Number(req.headers["content-length"]) > max) { fail(413, "img_too_big"); return req.destroy(); }
+    const parts = []; let n = 0;
+    try {
+      for await (const c of req) {
+        n += c.length;
+        if (n > max) { fail(413, "img_too_big"); return req.destroy(); }
+        parts.push(c);
+      }
+    } catch { return; }
+    let r;
+    try { r = await images.put(Buffer.concat(parts), ident.sub); }
+    catch (e) { log({ ev: "img_error", err: String(e?.message || e) }); return fail(500, "img_failed"); }
+    if (r.code) return fail(r.code === "img_rate_limited" ? 429 : r.code === "img_quota" ? 507 : 415, r.code);
+    log({ ev: "img_put", user: ident.sub, bytes: r.size, type: r.ext });
+    send(res, 200, "application/json", JSON.stringify({ ok: true, name: r.name }));
+  }
+
   async function close() {
+    clearInterval(sweepTimer);
     hub.stop();
     for (const ws of hub.clients) ws.terminate();
     await Promise.all(servers.map(s => new Promise(r => s.close(r))));
     store.close();
   }
 
-  return { servers, store, queue, hub, close, ports: servers.map(s => s.address().port) };
+  return { servers, store, images, queue, hub, close, ports: servers.map(s => s.address().port) };
 }
 
 const pathOf = req => { try { return new URL(req.url, "http://x").pathname; } catch { return ""; } };

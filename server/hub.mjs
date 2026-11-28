@@ -7,12 +7,12 @@
    Close codes: 4401 = token expired (client reconnects; a lapsed Access session then shows login),
                 4400 = protocol error, 4429 = too many messages.                                    */
 import { randomBytes } from "node:crypto";
-import { ALL, parse, norm, textOf, needsTranslation } from "../public/line.mjs";
+import { ALL, parse, norm, textOf, needsTranslation, imageOf } from "../public/line.mjs";
 
 const ID_RE = /^[a-z0-9]{6,40}$/;
 const rid = () => randomBytes(9).toString("base64url");
 
-export function makeHub({ store, getQueue, limits, log = () => {} }) {
+export function makeHub({ store, getQueue, limits, onClear = () => {}, log = () => {} }) {
   const clients = new Set();
   const queue = () => getQueue();
 
@@ -27,7 +27,7 @@ export function makeHub({ store, getQueue, limits, log = () => {} }) {
     }
     return out;
   }
-  const snapshot = () => ({ t: "snapshot", blocks: store.list(), status: statusAll(), limits: { maxLineChars: limits.maxLineChars } });
+  const snapshot = () => ({ t: "snapshot", blocks: store.list(), status: statusAll(), limits: { maxLineChars: limits.maxLineChars, maxImageBytes: limits.maxImageBytes } });
 
   function onStatus(id) { broadcast({ t: "status", id, ...queue().status(id) }); }
   function onUpdate(id) { const d = store.get(id); if (d) broadcast({ t: "upsert", id, d }); }
@@ -54,6 +54,7 @@ export function makeHub({ store, getQueue, limits, log = () => {} }) {
     const order = known ? known.order
       : (Number.isFinite(m.order) ? m.order : (last ? last.d.order + 1 : 1));
     const d = { ...(known || {}), order, pre: p.pre, src: lang, ver, at: Date.now(), [lang]: { t: p.body, ver } };
+    if (imageOf(p.body)) for (const l of ALL) d[l] = { t: p.body, ver };   // an image is the same in every language
     store.put(id, d);
     onUpdate(id);
     queue().enqueue(id, user);
@@ -78,6 +79,7 @@ export function makeHub({ store, getQueue, limits, log = () => {} }) {
         for (const r of store.list()) queue().forget(r.id);
         store.clear();
         broadcast(snapshot());
+        onClear();
         log({ ev: "clear_all", user });
         return null;
       default: return "bad_request";

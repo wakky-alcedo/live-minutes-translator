@@ -48,3 +48,12 @@ test("WebSocket: identity and Origin", async () => {
   assert.equal(await ws({ origin: `http://${TS}`, "tailscale-user-login": "alice@example.test" }), 403);
   assert.equal(await ws({ origin: `https://${TS}`, "tailscale-user-login": "alice@example.test" }), 101);
 });
+
+test("image upload: needs the identity header and the tailnet origin", async () => {
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+  const up = h => fetch(base + "/api/img", { method: "POST", headers: h, body: png }).then(r => r.status);
+  assert.equal(await up({ origin: `https://${TS}` }), 401);
+  assert.equal(await up({ "tailscale-user-login": "alice@example.test", origin: "https://evil.example" }), 403);
+  assert.equal(await up({ "tailscale-user-login": "alice@example.test" }), 403);
+  assert.equal(await up({ "tailscale-user-login": "alice@example.test", origin: `https://${TS}` }), 200);
+});

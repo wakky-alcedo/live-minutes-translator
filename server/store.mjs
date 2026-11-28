@@ -4,6 +4,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { imageOf } from "../public/line.mjs";
 
 export function openStore(dir, { meeting = "main", file = "minutes.db" } = {}) {
   let db;
@@ -53,12 +54,12 @@ export function openStore(dir, { meeting = "main", file = "minutes.db" } = {}) {
       return true;
     },
     clear() { q.clear.run(meeting); rows = []; byId.clear(); },
-    /* up to n non-empty lines before id, in the given language (falling back to each line's source) */
+    /* up to n non-empty text lines (images skipped) before id, in the given language (falling back to each line's source) */
     contextBefore(id, lang, n = 4) {
       const i = rows.findIndex(r => r.id === id);
       if (i <= 0) return [];
       return rows.slice(Math.max(0, i - n), i)
-        .map(r => (r.d[lang]?.t || r.d[r.d.src]?.t || "")).filter(s => s.trim());
+        .map(r => (r.d[lang]?.t || r.d[r.d.src]?.t || "")).filter(s => s.trim() && !imageOf(s));
     },
     close: () => db.close(),
   };

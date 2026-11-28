@@ -37,6 +37,12 @@ export const textOf = (d, l) => (d && d[l] && typeof d[l].t === "string") ? d[l]
 export const verOf = (d, l) => (d && d[l]) ? d[l].ver : undefined;
 export const lineOf = (d, l) => (typeof d.pre === "string" ? d.pre : "") + textOf(d, l);
 
+/* a pasted image: the whole body is  ![](img/<sha256>.<ext>) . It is not translated; every language shows it. */
+export const IMG_NAME_RE = /^[0-9a-f]{64}\.(png|jpg|gif|webp)$/;
+const IMG_BODY_RE = /^!\[\]\(img\/([0-9a-f]{64}\.(?:png|jpg|gif|webp))\)$/;
+export const imageOf = body => { const m = IMG_BODY_RE.exec(body || ""); return m ? m[1] : null; };
+export const imageBody = name => `![](img/${name})`;
+
 /* a line still waits for a translation into some language */
 export function needsTranslation(d) {
   return !!textOf(d, d.src).trim() && ALL.some(l => l !== d.src && verOf(d, l) !== d.ver);
