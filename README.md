@@ -333,7 +333,7 @@ scripts/check-public.sh
 
 | 項目 | 結果 |
 | --- | --- |
-| 1〜5（`check-public.sh`） | 未実施（Access とトンネルの作成待ち） |
+| 1〜5（`check-public.sh`） | すべて通過（2026-11-28）。ルートを付けた直後の1回目だけ `/` が応答なし（DNS 反映待ち）、再実行で通過 |
 | 6 許可していないアドレス | 未実施 |
 | 7 WebSocket（Access + Tunnel 経由） | 未実施 |
 
