@@ -66,7 +66,7 @@ ok(!!(await waitFor(() => logs().find(e => e.ev === "llm_warm"), 300_000)), "app
 const browser = await chromium.launch();
 const errs = [];
 async function open(view, who) {
-  const ctx = await browser.newContext({ acceptDownloads: true });
+  const ctx = await browser.newContext({ acceptDownloads: true, locale: "ja-JP" });
   const p = await ctx.newPage();
   p.on("pageerror", e => errs.push(String(e)));
   await p.goto(`http://127.0.0.1:${APP_PORT}/?as=${who}#${view}`);
@@ -189,6 +189,13 @@ proxy.mode = "down";
 const id8 = await writeLine(J, "ja", "議事録は佐藤さんが書きます");
 const f8 = await waitFor(async () => { const i = await info(V, "en", id8); return i && /\berr\b/.test(i.cls) ? i : null; }, 30_000);
 ok(f8 && f8.title.includes("翻訳サーバーに接続できません"), "LLM down: failure dot with reason: " + (f8 && f8.title));
+{
+  const c = await browser.newContext({ locale: "en-US" }); const P = await c.newPage();
+  await P.goto(`http://127.0.0.1:${APP_PORT}/?as=erin#all`);
+  const t = await waitFor(async () => (await info(P, "en", id8))?.title || null, 10_000);
+  ok(t === "Translation failed: Cannot reach the translation server", "failure reason in the English UI: " + t);
+  await c.close();
+}
 const btn = await waitFor(() => V.$("#summary button:has-text('まとめて再翻訳')"), 5000);
 ok(!!btn, "「まとめて再翻訳」 is offered");
 proxy.mode = "up";

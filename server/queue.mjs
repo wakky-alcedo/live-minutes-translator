@@ -44,7 +44,7 @@ export function makeQueue({ store, translator, limits, ready = null, retryDelayM
 
   function setFail(id, ver, code) {
     const msg = code === "too_long" ? `${FAIL_MSG.too_long}（${limits.maxLineChars}文字まで）` : (FAIL_MSG[code] || FAIL_MSG.error);
-    failed.set(id, { ver, msg });
+    failed.set(id, { ver, msg, code: FAIL_MSG[code] ? code : "error" });   // msg: Japanese, kept for older clients; the page shows code in its own UI language
     onStatus(id);
   }
   function clearFail(id) { if (failed.delete(id)) onStatus(id); }

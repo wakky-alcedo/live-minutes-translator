@@ -18,8 +18,8 @@ const ok = (cond, msg) => { console.log((cond ? "PASS " : "FAIL ") + msg); if (!
 
 await startServer();
 const browser = await chromium.launch();
-const ctxA = await browser.newContext({ acceptDownloads: true });
-const ctxB = await browser.newContext();
+const ctxA = await browser.newContext({ acceptDownloads: true, locale: "ja-JP" });
+const ctxB = await browser.newContext({ locale: "ja-JP" });
 const A = await ctxA.newPage(), B = await ctxB.newPage();
 const errs = [];
 for (const p of [A, B]) p.on("pageerror", e => errs.push(String(e)));
@@ -172,7 +172,7 @@ ok((await colText(A, "ja")).filter(t => t.trim()).length <= 1, "clear all reache
 // theme switch: the OS setting when the page opens (no saved choice), the saved choice after a flip
 {
   const LIGHT = "rgb(238, 241, 244)", DARK = "rgb(15, 18, 23)";
-  const ctx = await browser.newContext({ colorScheme: "dark" });
+  const ctx = await browser.newContext({ colorScheme: "dark", locale: "ja-JP" });
   const P = await ctx.newPage();
   await P.goto("http://127.0.0.1:8791/?as=carol#ja");
   const bg = () => P.evaluate(() => getComputedStyle(document.body).backgroundColor);
@@ -197,6 +197,37 @@ ok((await colText(A, "ja")).filter(t => t.trim()).length <= 1, "clear all reache
   await P.reload();
   ok(await bg() === LIGHT && await on() === "false", "saved light (by keyboard) wins over the OS dark");
   await ctx.close();
+}
+
+// UI language: the browser's language first, then the header select (kept per browser)
+{
+  const page = async locale => { const c = await browser.newContext({ locale }); const p = await c.newPage(); p.on("pageerror", e => errs.push(String(e))); await p.goto("http://127.0.0.1:8791/?as=dave#all"); await p.waitForSelector("#summary b"); return [c, p]; };
+  const ui = p => p.evaluate(() => ({ lang: document.documentElement.lang, title: document.title, all: document.querySelector('[data-view="all"]').textContent,
+    exp: document.getElementById("btn-export").textContent, help: document.querySelector(".help h2").textContent, sum: document.getElementById("summary").textContent,
+    dark: document.querySelector('#opt-theme [data-i18n]').textContent, sel: document.getElementById("opt-ui").value }));
+  let [c, p] = await page("en-US");
+  let u = await ui(p);
+  ok(u.lang === "en" && u.title === "Trilingual Minutes" && u.all === "All three" && u.exp === "Save as Markdown" && u.help === "Writing" && /lines/.test(u.sum) && u.dark === "Dark" && u.sel === "en", "English browser: English UI " + JSON.stringify(u));
+  const enHelp = await p.textContent(".help");
+  ok(!/[\u3040-\u30ff]/.test(enHelp) && enHelp.includes("Shortcuts") && enHelp.includes(" (Ctrl+B)"), "English help has no Japanese left");
+  await p.selectOption("#opt-ui", "zh");
+  u = await ui(p);
+  ok(u.lang === "zh-Hans" && u.title === "三语会议纪要" && u.all === "三语并列" && u.help === "写法" && /行/.test(u.sum) && u.dark === "深色", "switch to Chinese without reload " + JSON.stringify(u));
+  await p.reload(); await p.waitForSelector("#summary b");
+  ok((await ui(p)).sel === "zh" && (await ui(p)).all === "三语并列", "Chinese choice kept after reload");
+  await p.click("#btn-clear");
+  ok((await p.textContent("#clear-zone")).includes("删除") && (await p.textContent("#clear-zone")).includes("取消"), "confirm buttons follow the UI language");
+  await p.click("#clear-zone >> text=取消");
+  await c.close();
+  [c, p] = await page("zh-CN");
+  ok((await ui(p)).title === "三语会议纪要", "Chinese browser: Chinese UI");
+  await c.close();
+  [c, p] = await page("ja-JP");
+  ok((await ui(p)).title === "三言語議事録" && (await ui(p)).help === "書き方", "Japanese browser: Japanese UI");
+  await c.close();
+  [c, p] = await page("fr-FR");
+  ok((await ui(p)).title === "Trilingual Minutes", "other languages fall back to English");
+  await c.close();
 }
 
 ok(!errs.length, "no page errors " + errs.join(" | "));

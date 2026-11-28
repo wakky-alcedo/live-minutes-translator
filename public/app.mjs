@@ -1,6 +1,7 @@
 import { LANGS, ALL, parse, continuation, norm, textOf, verOf, lineOf, needsTranslation } from "./line.mjs";
 import { connect } from "./sync.mjs";
 import { parseInline, toggleWrap, insertLink } from "./inline.mjs";
+import { t, uiLang, setUiLang, applyStatic } from "./i18n.mjs";
 
 let sync = null;
 let blocks = [];               // [{id, d}] sorted by order
@@ -207,7 +208,7 @@ function makeEditor(lang) {
   ed.spellcheck = false;
   ed.setAttribute("role", "textbox");
   ed.setAttribute("aria-multiline", "true");
-  ed.setAttribute("aria-label", LANGS[lang].label + "の議事録");
+  ed.setAttribute("aria-label", t("ed.aria", lang));
   ed._known = new Set();
   ed._active = null;
   const first = makeBlock(rid());
@@ -411,14 +412,9 @@ function commit(ed, div) {
   renderSummary();
 }
 
-const ERRORS = {
-  quota_exceeded: ["quota", "保存できる行数の上限に達しました。不要な行を削除してください。"],
-  line_too_long: ["long", "長すぎる行は保存できません。行を分けてください。"],
-  rate_limited: ["rate", "翻訳の呼び出しが多すぎます。少し待ってから「まとめて再翻訳」を押してください。"],
-  queue_full: ["rate", "翻訳待ちの行が多すぎます。少し待ってから「まとめて再翻訳」を押してください。"],
-};
+const ERRORS = { quota_exceeded: "quota", line_too_long: "long", rate_limited: "rate", queue_full: "rate" };
 function onServerError(code) {
-  const [key, text] = ERRORS[code] || ["write", "保存に失敗しました。その行をもう一度編集してください。"];
+  const key = ERRORS[code] || "write", text = t("err." + (ERRORS[code] ? code : "write"));
   notice(key, text, "err");
   setTimeout(() => notice(key, null), 8000);
 }
@@ -442,21 +438,21 @@ function applyStatus(ed, div) {
     return;
   }
   const d = b.d;
-  if (d.src === lang) { div.classList.add("is-src"); div.title = "原文（" + LANGS[lang].label + "）"; return; }
-  const from = LANGS[d.src] ? LANGS[d.src].label : "?";
+  if (d.src === lang) { div.classList.add("is-src"); div.title = t("st.src", lang); return; }
+  const from = d.src;
   const st = status.get(b.id) || {};
   const behind = verOf(d, lang) !== d.ver;
   if (st.busy === d.ver && behind) {
-    div.classList.add("busy"); div.title = from + "から翻訳中";
-    if (!body) ph("翻訳中…");
+    div.classList.add("busy"); div.title = t("st.busy", from);
+    if (!body) ph(t("ph.busy"));
   } else if (st.fail && st.fail.ver === d.ver && behind) {
-    div.classList.add("err"); div.title = "翻訳失敗：" + st.fail.msg;
-    if (!body) ph("翻訳失敗");
+    div.classList.add("err"); div.title = t("st.fail", failText(st.fail));
+    if (!body) ph(t("ph.fail"));
   } else if (behind) {
-    div.classList.add("stale"); div.title = body ? "原文が更新されました。訳は古い版です" : "翻訳待ち";
-    if (!body) ph("翻訳待ち");
+    div.classList.add("stale"); div.title = body ? t("st.stale") : t("st.waiting");
+    if (!body) ph(t("ph.waiting"));
   } else {
-    div.title = from + "から翻訳";
+    div.title = t("st.from", from);
   }
 }
 function refreshStatus() {
@@ -571,17 +567,17 @@ function renderSummary() {
   const busy = [...status.values()].filter(s => s.busy).length;
   box.replaceChildren();
   const span = (html, cls) => { const s = document.createElement("span"); if (cls) s.className = cls; s.innerHTML = html; box.append(s); return s; };
-  span(`<b>${blocks.length}</b> 行`);
-  span(`翻訳中 <b>${busy}</b>`);
-  const w = span(`翻訳待ち <b>${waiting}</b>`, waiting ? "pending" : "");
+  span(t("sum.lines", blocks.length));
+  span(t("sum.busy", busy));
+  const w = span(t("sum.waiting", waiting), waiting ? "pending" : "");
   if (waiting && sync.state() === "open" && busy === 0) {
     const btn = document.createElement("button");
-    btn.className = "btn small"; btn.type = "button"; btn.textContent = "まとめて再翻訳";
+    btn.className = "btn small"; btn.type = "button"; btn.textContent = t("sum.retry");
     btn.onclick = retryAll;
     w.append(" ", btn);
   }
   const unsent = sync.pendingCount();
-  if (unsent) span(`未送信 <b>${unsent}</b>`, "pending");
+  if (unsent) span(t("sum.unsent", unsent), "pending");
 }
 
 /* ---------- export ---------- */
@@ -617,19 +613,19 @@ document.getElementById("btn-export").onclick = async () => {
 function resetClear() {
   const zone = document.getElementById("clear-zone");
   const b = document.createElement("button");
-  b.className = "btn danger"; b.type = "button"; b.id = "btn-clear"; b.textContent = "すべて削除";
+  b.className = "btn danger"; b.type = "button"; b.id = "btn-clear"; b.textContent = t("clear");
   b.onclick = askClear;
   zone.replaceChildren(b);
 }
 function askClear() {
   const zone = document.getElementById("clear-zone");
-  const q = document.createElement("span"); q.style.fontSize = "var(--t-sm)"; q.textContent = `全 ${blocks.length} 行を全員の画面から削除します `;
-  const yes = document.createElement("button"); yes.className = "btn danger"; yes.type = "button"; yes.textContent = "削除する";
-  const no = document.createElement("button"); no.className = "btn"; no.type = "button"; no.textContent = "やめる";
+  const q = document.createElement("span"); q.style.fontSize = "var(--t-sm)"; q.textContent = t("clear.ask", blocks.length);
+  const yes = document.createElement("button"); yes.className = "btn danger"; yes.type = "button"; yes.textContent = t("clear.yes");
+  const no = document.createElement("button"); no.className = "btn"; no.type = "button"; no.textContent = t("clear.no");
   yes.onclick = async () => {
     yes.disabled = no.disabled = true;
     const r = await sync.clearAll();
-    if (!r.ok) notice("clear", "削除できませんでした。接続を確認してください。", "err");
+    if (!r.ok) notice("clear", t("clear.failed"), "err");
     else notice("clear", null);
     resetClear();
   };
@@ -643,16 +639,35 @@ function commitAll() { for (const ed of editors()) if (ed._active && dirty(ed._a
 function reloadForLogin() { commitAll(); location.reload(); }
 addEventListener("pagehide", commitAll);
 
+/* ---------- UI language ---------- */
+function failText(f) {
+  if (!f.code) return f.msg || t("fail.error");                    // older server: Japanese text only
+  return f.code === "too_long" ? t("fail.too_long", limits.maxLineChars) : t("fail." + f.code);
+}
+let lastConn = "connecting";
+const $ui = document.getElementById("opt-ui");
+$ui.value = uiLang();
+applyStatic();
+$ui.onchange = () => {
+  setUiLang($ui.value);
+  applyStatic();
+  for (const ed of editors()) ed.setAttribute("aria-label", t("ed.aria", ed.dataset.lang));
+  for (const ed of editors()) for (const d of ed.children) applyStatus(ed, d);
+  resetClear();
+  connState(lastConn);
+};
+
 function connState(s) {
+  lastConn = s;
   const box = document.getElementById("summary");
   if (s === "open") { notice("conn", null); renderSummary(); return; }
-  if (!loaded) box.replaceChildren(Object.assign(document.createElement("span"), { textContent: "接続中…" }));
+  if (!loaded) box.replaceChildren(Object.assign(document.createElement("span"), { textContent: t("connecting") }));
   if (s === "expired") {
-    noticeAction("conn", "ログインの有効期限が切れました。書いた内容はこの端末に残っています。再読み込みしてログインすると、送信されます。", "warn", "再読み込みしてログイン", reloadForLogin);
+    noticeAction("conn", t("conn.expired"), "warn", t("conn.expiredBtn"), reloadForLogin);
   } else if (s === "offline") {
-    noticeAction("conn", "サーバーとの接続が切れました。書いた内容はこの端末に残り、再接続したときに送信されます。", "warn", "今すぐ再接続", () => sync.retryNow());
+    noticeAction("conn", t("conn.offline"), "warn", t("conn.offlineBtn"), () => sync.retryNow());
   } else if (loaded) {
-    notice("conn", "再接続しています…", "warn");
+    notice("conn", t("conn.reconnecting"), "warn");
   }
   renderSummary();
 }

@@ -226,39 +226,44 @@ main { padding-block: 4px 60px; display: grid; gap: 18px; }
 <div class="wrap">
   <header>
     <div class="top">
-      <h1>三言語議事録<span class="tri">JA · EN · ZH</span></h1>
-      <div class="summary" id="summary"><span>接続中…</span></div>
+      <h1><span data-i18n="title">三言語議事録</span><span class="tri">JA · EN · ZH</span></h1>
+      <div class="summary" id="summary"><span data-i18n="connecting">接続中…</span></div>
     </div>
     <div class="bar">
-      <nav class="tabs" id="tabs" aria-label="表示する言語">
+      <nav class="tabs" id="tabs" aria-label="表示する言語" data-i18n-aria="tabs.aria">
         <a href="#ja" data-view="ja"><span class="dot ja"></span>日本語</a>
         <a href="#en" data-view="en"><span class="dot en"></span>English</a>
         <a href="#zh" data-view="zh"><span class="dot zh"></span>中文</a>
-        <a href="#all" data-view="all">3言語並列</a>
+        <a href="#all" data-view="all" data-i18n="tabs.all">3言語並列</a>
       </nav>
       <div class="opts">
-        <label for="opt-idle">入力が止まったら確定
+        <label for="opt-idle"><span data-i18n="idle.label">入力が止まったら確定</span>
           <select id="opt-idle">
-            <option value="3000">3秒後</option>
-            <option value="5000">5秒後</option>
-            <option value="10000">10秒後</option>
-            <option value="0">しない</option>
+            <option value="3000" data-i18n="idle.3000">3秒後</option>
+            <option value="5000" data-i18n="idle.5000">5秒後</option>
+            <option value="10000" data-i18n="idle.10000">10秒後</option>
+            <option value="0" data-i18n="idle.0">しない</option>
           </select>
         </label>
-        <button class="switch" id="opt-theme" type="button" role="switch" aria-checked="false" aria-label="ダークモード">
-          <span class="track" aria-hidden="true"><span class="knob"></span></span>ダーク
+        <button class="switch" id="opt-theme" type="button" role="switch" aria-checked="false" aria-label="ダークモード" data-i18n-aria="theme.aria">
+          <span class="track" aria-hidden="true"><span class="knob"></span></span><span data-i18n="theme.label">ダーク</span>
         </button>
+        <select id="opt-ui" aria-label="表示言語" data-i18n-aria="ui.aria">
+          <option value="ja">日本語</option>
+          <option value="en">English</option>
+          <option value="zh">中文</option>
+        </select>
       </div>
       <span class="spacer"></span>
-      <button class="btn" id="btn-export" type="button" hidden>Markdownで保存</button>
-      <span id="clear-zone"><button class="btn danger" id="btn-clear" type="button">すべて削除</button></span>
+      <button class="btn" id="btn-export" type="button" hidden data-i18n="export">Markdownで保存</button>
+      <span id="clear-zone"><button class="btn danger" id="btn-clear" type="button" data-i18n="clear">すべて削除</button></span>
     </div>
     <div id="notices"></div>
   </header>
 
   <main>
     <div class="sheets" id="sheets"></div>
-    <div class="help">
+    <div class="help" data-i18n-html="help">
       <h2>書き方</h2>
       <table>
         <tr><td><code># </code><code>## </code><code>### </code></td><td>見出し</td></tr>

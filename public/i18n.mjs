@@ -1,0 +1,240 @@
+/* UI language (labels, messages, help): Japanese, English, Simplified Chinese.
+   Separate from the minutes' languages. Chosen in the header and kept per browser; until then
+   the browser's language decides (ja / zh / en, anything else -> en). */
+
+const KEY = "sangengo:ui";
+export const UI_LANGS = { ja: "日本語", en: "English", zh: "中文" };
+
+function initial() {
+  try { const v = localStorage.getItem(KEY); if (v in UI_LANGS) return v; } catch {}
+  for (const l of navigator.languages || [navigator.language || ""]) {
+    const s = String(l).toLowerCase();
+    if (s.startsWith("ja")) return "ja";
+    if (s.startsWith("zh")) return "zh";
+    if (s.startsWith("en")) return "en";
+  }
+  return "en";
+}
+let cur = initial();
+export const uiLang = () => cur;
+export function setUiLang(l) {
+  if (!(l in UI_LANGS)) return;
+  cur = l;
+  try { localStorage.setItem(KEY, l); } catch {}
+}
+
+/* name of a minutes language, in the UI language */
+const NAMES = {
+  ja: { ja: "日本語", en: "英語", zh: "中国語" },
+  en: { ja: "Japanese", en: "English", zh: "Chinese" },
+  zh: { ja: "日语", en: "英语", zh: "中文" },
+};
+export const langName = l => NAMES[cur][l] || l;
+
+const kbd = k => `<kbd>${k}</kbd>`;
+const C = (...k) => k.map(kbd).join("+");
+function help(s) {
+  const row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`;
+  return `<h2>${s.h1}</h2><table>
+${row("<code># </code><code>## </code><code>### </code>", s.head)}
+${row("<code>- </code>", s.ul)}
+${row("<code>1. </code>", s.ol)}
+${row("<code>&gt; </code>", s.quote)}
+${row(`<code>**${s.boldW}**</code>`, `${s.bold}${s.p(C("Ctrl", "B"))}`)}
+${row(`<code>*${s.italW}*</code>`, `${s.ital}${s.p(C("Ctrl", "I"))}`)}
+${row(`<code>~~${s.strikeW}~~</code>`, `${s.strike}${s.p(C("Ctrl", "Shift", "X"))}`)}
+${row(`<code>\`${s.codeW}\`</code>`, `${s.code}${s.p(C("Ctrl", "`"))}`)}
+${row(`<code>[${s.linkW}](URL)</code>`, `${s.link}${s.p(C("Ctrl", "K"))}`)}
+</table><h2>${s.h2}</h2><table>
+${row(`${C("Ctrl", "B")} / ${kbd("I")} / ${C("Shift", "X")} / ${kbd("`")}`, s.kFmt)}
+${row(C("Ctrl", "K"), s.kLink)}
+${row(kbd("Enter"), s.kEnter)}
+${row(`${kbd("Tab")} / ${C("Shift", "Tab")}`, s.kTab)}
+${row(`${kbd("Backspace")}${s.kBsWhere}`, s.kBs)}
+</table><div>${s.note1}</div><div>${s.note2}</div>
+<div><span class="legend"><span class="dot" style="background:var(--accent)"></span>${s.lBusy}</span><span class="legend"><span class="dot" style="background:var(--warn)"></span>${s.lWait}</span><span class="legend"><span class="dot" style="background:var(--err)"></span>${s.lFail}</span>${s.lSrc}</div>`;
+}
+
+const T = {
+  ja: {
+    title: "三言語議事録",
+    connecting: "接続中…",
+    "tabs.aria": "表示する言語",
+    "tabs.all": "3言語並列",
+    "idle.label": "入力が止まったら確定",
+    "idle.3000": "3秒後", "idle.5000": "5秒後", "idle.10000": "10秒後", "idle.0": "しない",
+    "theme.label": "ダーク", "theme.aria": "ダークモード",
+    "ui.aria": "表示言語",
+    export: "Markdownで保存",
+    clear: "すべて削除",
+    "clear.ask": n => `全 ${n} 行を全員の画面から削除します `,
+    "clear.yes": "削除する", "clear.no": "やめる",
+    "clear.failed": "削除できませんでした。接続を確認してください。",
+    "ed.aria": l => `${langName(l)}の議事録`,
+    "st.src": l => `原文（${langName(l)}）`,
+    "st.busy": l => `${langName(l)}から翻訳中`, "ph.busy": "翻訳中…",
+    "st.fail": m => `翻訳失敗：${m}`, "ph.fail": "翻訳失敗",
+    "st.stale": "原文が更新されました。訳は古い版です", "st.waiting": "翻訳待ち", "ph.waiting": "翻訳待ち",
+    "st.from": l => `${langName(l)}から翻訳`,
+    "fail.rate_limited": "呼び出しが多すぎます。少し待って再翻訳してください",
+    "fail.queue_full": "翻訳待ちの行が多すぎます。少し待って再翻訳してください",
+    "fail.too_long": n => `長すぎるため翻訳しません（${n}文字まで）`,
+    "fail.timeout": "翻訳に時間がかかりすぎました",
+    "fail.unavailable": "翻訳サーバーに接続できません",
+    "fail.invalid_output": "翻訳結果を読み取れませんでした",
+    "fail.partial": "一部の言語を翻訳できませんでした",
+    "fail.error": "一時的なエラー",
+    "sum.lines": n => `<b>${n}</b> 行`, "sum.busy": n => `翻訳中 <b>${n}</b>`, "sum.waiting": n => `翻訳待ち <b>${n}</b>`,
+    "sum.retry": "まとめて再翻訳", "sum.unsent": n => `未送信 <b>${n}</b>`,
+    "err.quota_exceeded": "保存できる行数の上限に達しました。不要な行を削除してください。",
+    "err.line_too_long": "長すぎる行は保存できません。行を分けてください。",
+    "err.rate_limited": "翻訳の呼び出しが多すぎます。少し待ってから「まとめて再翻訳」を押してください。",
+    "err.queue_full": "翻訳待ちの行が多すぎます。少し待ってから「まとめて再翻訳」を押してください。",
+    "err.write": "保存に失敗しました。その行をもう一度編集してください。",
+    "conn.expired": "ログインの有効期限が切れました。書いた内容はこの端末に残っています。再読み込みしてログインすると、送信されます。",
+    "conn.expiredBtn": "再読み込みしてログイン",
+    "conn.offline": "サーバーとの接続が切れました。書いた内容はこの端末に残り、再接続したときに送信されます。",
+    "conn.offlineBtn": "今すぐ再接続",
+    "conn.reconnecting": "再接続しています…",
+    help: help({
+      p: x => `（${x}）`, h1: "書き方", head: "見出し",
+      ul: `箇条書き。${kbd("Enter")} で次の項目が続き、空の項目で ${kbd("Enter")} を押すと箇条書きを抜ける。${kbd("Tab")} / ${C("Shift", "Tab")} で字下げ`,
+      ol: "番号付きリスト。番号は自動で増える", quote: "引用",
+      boldW: "太字", bold: "太字", italW: "斜体", ital: "斜体", strikeW: "取り消し", strike: "取り消し線", codeW: "コード", code: "コード", linkW: "文字", link: "リンク",
+      h2: "ショートカット",
+      kFmt: "選んだ文字を太字・斜体・取り消し線・コードにする。もう一度押すと外れる。何も選んでいなければ記号の間にカーソルを置く",
+      kLink: "リンクにする。選んだ文字が URL なら <code>[](URL)</code> にして、文字を入れる位置へカーソルを置く",
+      kEnter: "行を分ける（その行を確定）。箇条書き・番号・引用は次の行に続く",
+      kTab: "箇条書き・番号の字下げ / 字上げ", kBsWhere: "（記号の直後）", kBs: "字上げ、または行頭の記号を外す",
+      note1: `Mac では ${kbd("Ctrl")} の代わりに ${kbd("⌘")} も使えます。書式の記号は訳文にもそのまま残ります。カーソルのない行では記号を隠して、書式だけを表示します。元に戻す（${C("Ctrl", "Z")}）には対応していません。`,
+      note2: "どの言語のページに書いても、その行が原文になり、残り2言語へ翻訳されます。行頭の記号は全言語で共通です。カーソルが別の行へ移ったとき、または入力が止まって設定の秒数がたったときに確定します。",
+      lBusy: "翻訳中", lWait: "翻訳待ち・訳が古い", lFail: "翻訳失敗", lSrc: "3言語並列では原文の行に色が付きます。",
+    }),
+  },
+
+  en: {
+    title: "Trilingual Minutes",
+    connecting: "Connecting…",
+    "tabs.aria": "Language to show",
+    "tabs.all": "All three",
+    "idle.label": "Commit after a pause of",
+    "idle.3000": "3 s", "idle.5000": "5 s", "idle.10000": "10 s", "idle.0": "never",
+    "theme.label": "Dark", "theme.aria": "Dark mode",
+    "ui.aria": "Display language",
+    export: "Save as Markdown",
+    clear: "Delete all",
+    "clear.ask": n => `Delete all ${n} lines from everyone's screen? `,
+    "clear.yes": "Delete", "clear.no": "Cancel",
+    "clear.failed": "Could not delete. Check the connection.",
+    "ed.aria": l => `Minutes in ${langName(l)}`,
+    "st.src": l => `Original (${langName(l)})`,
+    "st.busy": l => `Translating from ${langName(l)}`, "ph.busy": "Translating…",
+    "st.fail": m => `Translation failed: ${m}`, "ph.fail": "Translation failed",
+    "st.stale": "The original was edited; this translation is out of date", "st.waiting": "Waiting for translation", "ph.waiting": "Waiting for translation",
+    "st.from": l => `Translated from ${langName(l)}`,
+    "fail.rate_limited": "Too many requests. Wait a moment and retranslate",
+    "fail.queue_full": "Too many lines waiting. Wait a moment and retranslate",
+    "fail.too_long": n => `Too long to translate (up to ${n} characters)`,
+    "fail.timeout": "The translation took too long",
+    "fail.unavailable": "Cannot reach the translation server",
+    "fail.invalid_output": "Could not read the translation",
+    "fail.partial": "Some languages could not be translated",
+    "fail.error": "Temporary error",
+    "sum.lines": n => `<b>${n}</b> ${n === 1 ? "line" : "lines"}`, "sum.busy": n => `translating <b>${n}</b>`, "sum.waiting": n => `waiting <b>${n}</b>`,
+    "sum.retry": "Retranslate all", "sum.unsent": n => `unsent <b>${n}</b>`,
+    "err.quota_exceeded": "The line limit has been reached. Delete lines you no longer need.",
+    "err.line_too_long": "This line is too long to save. Split it.",
+    "err.rate_limited": "Too many translation requests. Wait a moment, then press “Retranslate all”.",
+    "err.queue_full": "Too many lines are waiting. Wait a moment, then press “Retranslate all”.",
+    "err.write": "Saving failed. Edit that line again.",
+    "conn.expired": "Your login has expired. What you wrote is kept on this device and will be sent after you reload and log in.",
+    "conn.expiredBtn": "Reload and log in",
+    "conn.offline": "Lost the connection to the server. What you write is kept on this device and sent when it reconnects.",
+    "conn.offlineBtn": "Reconnect now",
+    "conn.reconnecting": "Reconnecting…",
+    help: help({
+      p: x => ` (${x})`, h1: "Writing", head: "Heading",
+      ul: `List item. ${kbd("Enter")} continues the list; ${kbd("Enter")} on an empty item ends it. ${kbd("Tab")} / ${C("Shift", "Tab")} to indent`,
+      ol: "Numbered list; numbers count up by themselves", quote: "Quotation",
+      boldW: "bold", bold: "Bold", italW: "italic", ital: "Italic", strikeW: "struck", strike: "Strikethrough", codeW: "code", code: "Code", linkW: "text", link: "Link",
+      h2: "Shortcuts",
+      kFmt: "Make the selection bold, italic, struck through or code. Press again to undo it. With nothing selected, the caret goes between the markers",
+      kLink: "Make a link. If the selection is a URL, it becomes <code>[](URL)</code> with the caret where the text goes",
+      kEnter: "Split the line (commits it). Lists, numbers and quotes continue on the next line",
+      kTab: "Indent / outdent a list item", kBsWhere: " (right after a marker)", kBs: "Outdent, or remove the line marker",
+      note1: `On a Mac, ${kbd("⌘")} works instead of ${kbd("Ctrl")}. Formatting markers are kept in the translations. Lines without the caret hide the markers and show only the formatting. Undo (${C("Ctrl", "Z")}) is not supported.`,
+      note2: "Whatever language page you write on, that line becomes the original and is translated into the other two. Line markers are shared by all languages. A line is committed when the caret moves to another line, or after the pause set above.",
+      lBusy: "Translating", lWait: "Waiting / out of date", lFail: "Failed", lSrc: "In the three-language view, the original line is tinted.",
+    }),
+  },
+
+  zh: {
+    title: "三语会议纪要",
+    connecting: "正在连接…",
+    "tabs.aria": "显示的语言",
+    "tabs.all": "三语并列",
+    "idle.label": "停止输入后确定",
+    "idle.3000": "3秒后", "idle.5000": "5秒后", "idle.10000": "10秒后", "idle.0": "不自动",
+    "theme.label": "深色", "theme.aria": "深色模式",
+    "ui.aria": "界面语言",
+    export: "保存为 Markdown",
+    clear: "全部删除",
+    "clear.ask": n => `将从所有人的屏幕上删除全部 ${n} 行 `,
+    "clear.yes": "删除", "clear.no": "取消",
+    "clear.failed": "无法删除。请检查连接。",
+    "ed.aria": l => `${langName(l)}会议纪要`,
+    "st.src": l => `原文（${langName(l)}）`,
+    "st.busy": l => `正在从${langName(l)}翻译`, "ph.busy": "翻译中…",
+    "st.fail": m => `翻译失败：${m}`, "ph.fail": "翻译失败",
+    "st.stale": "原文已修改，此译文为旧版本", "st.waiting": "等待翻译", "ph.waiting": "等待翻译",
+    "st.from": l => `译自${langName(l)}`,
+    "fail.rate_limited": "请求过多。请稍候再重新翻译",
+    "fail.queue_full": "等待翻译的行过多。请稍候再重新翻译",
+    "fail.too_long": n => `过长，不予翻译（最多 ${n} 个字符）`,
+    "fail.timeout": "翻译耗时过长",
+    "fail.unavailable": "无法连接翻译服务器",
+    "fail.invalid_output": "无法读取翻译结果",
+    "fail.partial": "部分语言未能翻译",
+    "fail.error": "临时错误",
+    "sum.lines": n => `<b>${n}</b> 行`, "sum.busy": n => `翻译中 <b>${n}</b>`, "sum.waiting": n => `等待翻译 <b>${n}</b>`,
+    "sum.retry": "全部重新翻译", "sum.unsent": n => `未发送 <b>${n}</b>`,
+    "err.quota_exceeded": "已达到可保存的行数上限。请删除不需要的行。",
+    "err.line_too_long": "此行过长，无法保存。请分成几行。",
+    "err.rate_limited": "翻译请求过多。请稍候，然后点击“全部重新翻译”。",
+    "err.queue_full": "等待翻译的行过多。请稍候，然后点击“全部重新翻译”。",
+    "err.write": "保存失败。请重新编辑该行。",
+    "conn.expired": "登录已过期。所写内容保留在本设备上，重新加载并登录后会发送。",
+    "conn.expiredBtn": "重新加载并登录",
+    "conn.offline": "与服务器的连接已断开。所写内容保留在本设备上，重新连接后会发送。",
+    "conn.offlineBtn": "立即重新连接",
+    "conn.reconnecting": "正在重新连接…",
+    help: help({
+      p: x => `（${x}）`, h1: "写法", head: "标题",
+      ul: `列表。按 ${kbd("Enter")} 继续下一项，在空项上按 ${kbd("Enter")} 结束列表。${kbd("Tab")} / ${C("Shift", "Tab")} 缩进`,
+      ol: "编号列表，编号自动递增", quote: "引用",
+      boldW: "粗体", bold: "粗体", italW: "斜体", ital: "斜体", strikeW: "删除", strike: "删除线", codeW: "代码", code: "代码", linkW: "文字", link: "链接",
+      h2: "快捷键",
+      kFmt: "将所选文字设为粗体、斜体、删除线或代码。再按一次取消。未选择文字时，光标放在标记之间",
+      kLink: "设为链接。所选文字是 URL 时，变为 <code>[](URL)</code>，光标放在填写文字的位置",
+      kEnter: "分行（确定该行）。列表、编号和引用会延续到下一行",
+      kTab: "列表的缩进 / 取消缩进", kBsWhere: "（紧接标记之后）", kBs: "取消缩进，或去掉行首标记",
+      note1: `在 Mac 上也可以用 ${kbd("⌘")} 代替 ${kbd("Ctrl")}。格式标记会保留在译文中。没有光标的行会隐藏标记，只显示格式。不支持撤销（${C("Ctrl", "Z")}）。`,
+      note2: "无论在哪种语言的页面书写，该行都成为原文，并翻译成另外两种语言。行首标记在所有语言中共用。光标移到其他行时，或停止输入达到设定的秒数后确定。",
+      lBusy: "翻译中", lWait: "等待翻译・译文过旧", lFail: "翻译失败", lSrc: "在三语并列中，原文所在的行带有颜色。",
+    }),
+  },
+};
+
+export function t(key, ...args) {
+  const v = T[cur][key] ?? T.ja[key];
+  return typeof v === "function" ? v(...args) : (v ?? key);
+}
+
+/* static parts of index.html: data-i18n (text), data-i18n-html, data-i18n-aria */
+export function applyStatic(root = document) {
+  document.documentElement.lang = cur === "zh" ? "zh-Hans" : cur;
+  document.title = t("title");
+  for (const el of root.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+  for (const el of root.querySelectorAll("[data-i18n-html]")) el.innerHTML = t(el.dataset.i18nHtml);
+  for (const el of root.querySelectorAll("[data-i18n-aria]")) el.setAttribute("aria-label", t(el.dataset.i18nAria));
+}
