@@ -1,7 +1,7 @@
 import { LANGS, ALL, parse, continuation, norm, textOf, verOf, lineOf, needsTranslation } from "./line.mjs";
 import { connect } from "./sync.mjs";
 import { parseInline, toggleWrap, insertLink } from "./inline.mjs";
-import { t, uiLang, setUiLang, applyStatic } from "./i18n.mjs";
+import { t, uiPref, setUiLang, applyStatic } from "./i18n.mjs";
 
 let sync = null;
 let blocks = [];               // [{id, d}] sorted by order
@@ -646,7 +646,7 @@ function failText(f) {
 }
 let lastConn = "connecting";
 const $ui = document.getElementById("opt-ui");
-$ui.value = uiLang();
+$ui.value = uiPref();
 applyStatic();
 $ui.onchange = () => {
   setUiLang($ui.value);

@@ -1,12 +1,12 @@
 /* UI language (labels, messages, help): Japanese, English, Simplified Chinese.
-   Separate from the minutes' languages. Chosen in the header and kept per browser; until then
-   the browser's language decides (ja / zh / en, anything else -> en). */
+   Separate from the minutes' languages. The header select offers "match the OS" (the default:
+   the browser's language, ja / zh / en, anything else -> en) or a fixed language, kept per browser. */
 
 const KEY = "sangengo:ui";
 export const UI_LANGS = { ja: "日本語", en: "English", zh: "中文" };
 
-function initial() {
-  try { const v = localStorage.getItem(KEY); if (v in UI_LANGS) return v; } catch {}
+/* the OS / browser language (navigator.languages follows the browser's language settings) */
+function detect() {
   for (const l of navigator.languages || [navigator.language || ""]) {
     const s = String(l).toLowerCase();
     if (s.startsWith("ja")) return "ja";
@@ -15,12 +15,16 @@ function initial() {
   }
   return "en";
 }
-let cur = initial();
+function saved() { try { const v = localStorage.getItem(KEY); return v in UI_LANGS ? v : null; } catch { return null; } }
+let pref = saved() || "auto";                       // "auto" = follow the OS / browser language
+let cur = pref === "auto" ? detect() : pref;
 export const uiLang = () => cur;
+export const uiPref = () => pref;
 export function setUiLang(l) {
-  if (!(l in UI_LANGS)) return;
-  cur = l;
-  try { localStorage.setItem(KEY, l); } catch {}
+  if (l !== "auto" && !(l in UI_LANGS)) return;
+  pref = l;
+  cur = l === "auto" ? detect() : l;
+  try { if (l === "auto") localStorage.removeItem(KEY); else localStorage.setItem(KEY, l); } catch {}
 }
 
 /* name of a minutes language, in the UI language */
@@ -64,7 +68,7 @@ const T = {
     "idle.label": "入力が止まったら確定",
     "idle.3000": "3秒後", "idle.5000": "5秒後", "idle.10000": "10秒後", "idle.0": "しない",
     "theme.label": "ダーク", "theme.aria": "ダークモード",
-    "ui.aria": "表示言語",
+    "ui.aria": "表示言語", "ui.auto": "OSに合わせる",
     export: "Markdownで保存",
     clear: "すべて削除",
     "clear.ask": n => `全 ${n} 行を全員の画面から削除します `,
@@ -120,7 +124,7 @@ const T = {
     "idle.label": "Commit after a pause of",
     "idle.3000": "3 s", "idle.5000": "5 s", "idle.10000": "10 s", "idle.0": "never",
     "theme.label": "Dark", "theme.aria": "Dark mode",
-    "ui.aria": "Display language",
+    "ui.aria": "Display language", "ui.auto": "Match system",
     export: "Save as Markdown",
     clear: "Delete all",
     "clear.ask": n => `Delete all ${n} lines from everyone's screen? `,
@@ -176,7 +180,7 @@ const T = {
     "idle.label": "停止输入后确定",
     "idle.3000": "3秒后", "idle.5000": "5秒后", "idle.10000": "10秒后", "idle.0": "不自动",
     "theme.label": "深色", "theme.aria": "深色模式",
-    "ui.aria": "界面语言",
+    "ui.aria": "界面语言", "ui.auto": "跟随系统",
     export: "保存为 Markdown",
     clear: "全部删除",
     "clear.ask": n => `将从所有人的屏幕上删除全部 ${n} 行 `,
