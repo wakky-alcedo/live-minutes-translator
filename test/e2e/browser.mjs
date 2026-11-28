@@ -169,6 +169,63 @@ ok((await colText(A, "ja")).filter(t => t.trim()).length <= 1, "clear all reache
   ok(help.includes("ショートカット") && help.includes("Ctrl+B") || /Ctrl\s*\+\s*B/.test(help), "help lists the shortcuts");
 }
 
+// Ctrl+click on a [text](url) link opens it in a new tab; a plain click only places the caret
+{
+  const ed = '.ed[data-lang="ja"]';
+  const last = () => A.$(`${ed} > .blk:last-child`);
+  const raw = async () => (await (await last()).textContent()).replace(/\u00a0/g, " ");
+  await (await last()).click();
+  await A.keyboard.press("End");
+  for (let i = 0; i < 3 && (await raw()).trim(); i++) await A.keyboard.press("Enter");
+  const ctrlClick = async q => { await A.keyboard.down("Control"); await A.mouse.click(q.x, q.y); await A.keyboard.up("Control"); };   // mouse.click has no modifiers option
+  const url = "http://127.0.0.1:8791/api/me?as=link";
+  await A.keyboard.type(`資料は[こちら](${url})とメモ`);
+  const id = await (await last()).getAttribute("data-id");
+  // still the active, unrendered line: Ctrl+click on the link text works too
+  const linkText = () => A.$(`${ed} > .blk[data-id="${id}"]`);
+  const box = async () => (await linkText()).boundingBox();
+  const textPos = async needle => A.evaluate(([ed, id, needle]) => {
+    const d = document.querySelector(`${ed} > .blk[data-id="${id}"]`);
+    const w = document.createTreeWalker(d, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode());) {
+      const i = n.textContent.indexOf(needle);
+      if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }
+    }
+    return null;
+  }, [ed, id, needle]);
+  let pos = await textPos("ち");
+  let [pop] = await Promise.all([A.waitForEvent("popup", { timeout: 5000 }).catch(() => null), ctrlClick(pos)]);
+  ok(pop && (await pop.waitForLoadState().then(() => pop.url())) === url, "Ctrl+click on a link in the line being edited opens it");
+  if (pop) await pop.close();
+  await A.keyboard.press("End");
+  await A.keyboard.press("Enter");             // leave the line: it renders with the link styled
+  await sleep(300);
+  ok(!!(await A.$(`${ed} > .blk[data-id="${id}"] .il-link[title]`)), "rendered link has a hint title");
+  pos = await textPos("こ");
+  [pop] = await Promise.all([A.waitForEvent("popup", { timeout: 5000 }).catch(() => null), ctrlClick(pos)]);
+  ok(pop && (await pop.waitForLoadState().then(() => pop.url())) === url, "Ctrl+click on a rendered link opens it");
+  if (pop) await pop.close();
+  pos = await textPos("こ");
+  [pop] = await Promise.all([A.waitForEvent("popup", { timeout: 1500 }).catch(() => null), A.mouse.click(pos.x, pos.y)]);
+  ok(!pop && await A.evaluate(() => getSelection().isCollapsed), "plain click does not open the link");
+  pos = await textPos("メ");
+  [pop] = await Promise.all([A.waitForEvent("popup", { timeout: 1500 }).catch(() => null), ctrlClick(pos)]);
+  ok(!pop, "Ctrl+click outside the link opens nothing");
+  // only http(s) and mailto
+  await (await last()).click();
+  await A.keyboard.press("End");
+  for (let i = 0; i < 3 && (await raw()).trim(); i++) await A.keyboard.press("Enter");
+  await A.keyboard.type("[危険](javascript:alert(1))");
+  const id2 = await (await last()).getAttribute("data-id");
+  await A.keyboard.press("Enter");
+  await sleep(300);
+  const p2 = await A.evaluate(([ed, id]) => { const el = document.querySelector(`${ed} > .blk[data-id="${id}"]`); const r = el.getBoundingClientRect(); return { x: r.x + 40, y: r.y + r.height / 2 }; }, [ed, id2]);
+  let dialog = false; A.once("dialog", d => { dialog = true; d.dismiss(); });
+  [pop] = await Promise.all([A.waitForEvent("popup", { timeout: 1500 }).catch(() => null), ctrlClick(p2)]);
+  ok(!pop && !dialog, "javascript: links are not opened");
+  ok((await A.textContent(".help")).includes("Ctrl+クリック"), "help mentions Ctrl+click");
+}
+
 // theme switch: the OS setting when the page opens (no saved choice), the saved choice after a flip
 {
   const LIGHT = "rgb(238, 241, 244)", DARK = "rgb(15, 18, 23)";

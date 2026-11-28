@@ -48,6 +48,7 @@ ${row(`<code>[${s.linkW}](URL)</code>`, `${s.link}${s.p(C("Ctrl", "K"))}`)}
 </table><h2>${s.h2}</h2><table>
 ${row(`${C("Ctrl", "B")} / ${kbd("I")} / ${C("Shift", "X")} / ${kbd("`")}`, s.kFmt)}
 ${row(C("Ctrl", "K"), s.kLink)}
+${row(`${C("Ctrl", s.click)}`, s.kOpen)}
 ${row(kbd("Enter"), s.kEnter)}
 ${row(`${kbd("Tab")} / ${C("Shift", "Tab")}`, s.kTab)}
 ${row(`${kbd("Backspace")}${s.kBsWhere}`, s.kBs)}
@@ -65,7 +66,7 @@ const T = {
     "idle.3000": "3秒後", "idle.5000": "5秒後", "idle.10000": "10秒後", "idle.0": "しない",
     "theme.label": "ダーク", "theme.aria": "ダークモード",
     "ui.aria": "表示言語",
-    export: "Markdownで保存",
+    export: "Markdownで保存", "link.open": "Ctrl+クリックで開く（Mac は ⌘+クリック）",
     clear: "すべて削除",
     "clear.ask": n => `全 ${n} 行を全員の画面から削除します `,
     "clear.yes": "削除する", "clear.no": "やめる",
@@ -103,6 +104,7 @@ const T = {
       boldW: "太字", bold: "太字", italW: "斜体", ital: "斜体", strikeW: "取り消し", strike: "取り消し線", codeW: "コード", code: "コード", linkW: "文字", link: "リンク",
       h2: "ショートカット",
       kFmt: "選んだ文字を太字・斜体・取り消し線・コードにする。もう一度押すと外れる。何も選んでいなければ記号の間にカーソルを置く",
+      click: "クリック", kOpen: "リンクの上で：新しいタブで開く（Mac は ⌘+クリック）",
       kLink: "リンクにする。選んだ文字が URL なら <code>[](URL)</code> にして、文字を入れる位置へカーソルを置く",
       kEnter: "行を分ける（その行を確定）。箇条書き・番号・引用は次の行に続く",
       kTab: "箇条書き・番号の字下げ / 字上げ", kBsWhere: "（記号の直後）", kBs: "字上げ、または行頭の記号を外す",
@@ -121,7 +123,7 @@ const T = {
     "idle.3000": "3 s", "idle.5000": "5 s", "idle.10000": "10 s", "idle.0": "never",
     "theme.label": "Dark", "theme.aria": "Dark mode",
     "ui.aria": "Display language",
-    export: "Save as Markdown",
+    export: "Save as Markdown", "link.open": "Ctrl+click to open (⌘+click on a Mac)",
     clear: "Delete all",
     "clear.ask": n => `Delete all ${n} lines from everyone's screen? `,
     "clear.yes": "Delete", "clear.no": "Cancel",
@@ -159,6 +161,7 @@ const T = {
       boldW: "bold", bold: "Bold", italW: "italic", ital: "Italic", strikeW: "struck", strike: "Strikethrough", codeW: "code", code: "Code", linkW: "text", link: "Link",
       h2: "Shortcuts",
       kFmt: "Make the selection bold, italic, struck through or code. Press again to undo it. With nothing selected, the caret goes between the markers",
+      click: "click", kOpen: "On a link: open it in a new tab (⌘+click on a Mac)",
       kLink: "Make a link. If the selection is a URL, it becomes <code>[](URL)</code> with the caret where the text goes",
       kEnter: "Split the line (commits it). Lists, numbers and quotes continue on the next line",
       kTab: "Indent / outdent a list item", kBsWhere: " (right after a marker)", kBs: "Outdent, or remove the line marker",
@@ -177,7 +180,7 @@ const T = {
     "idle.3000": "3秒后", "idle.5000": "5秒后", "idle.10000": "10秒后", "idle.0": "不自动",
     "theme.label": "深色", "theme.aria": "深色模式",
     "ui.aria": "界面语言",
-    export: "保存为 Markdown",
+    export: "保存为 Markdown", "link.open": "Ctrl+单击打开（Mac 上为 ⌘+单击）",
     clear: "全部删除",
     "clear.ask": n => `将从所有人的屏幕上删除全部 ${n} 行 `,
     "clear.yes": "删除", "clear.no": "取消",
@@ -215,6 +218,7 @@ const T = {
       boldW: "粗体", bold: "粗体", italW: "斜体", ital: "斜体", strikeW: "删除", strike: "删除线", codeW: "代码", code: "代码", linkW: "文字", link: "链接",
       h2: "快捷键",
       kFmt: "将所选文字设为粗体、斜体、删除线或代码。再按一次取消。未选择文字时，光标放在标记之间",
+      click: "单击", kOpen: "在链接上：在新标签页中打开（Mac 上为 ⌘+单击）",
       kLink: "设为链接。所选文字是 URL 时，变为 <code>[](URL)</code>，光标放在填写文字的位置",
       kEnter: "分行（确定该行）。列表、编号和引用会延续到下一行",
       kTab: "列表的缩进 / 取消缩进", kBsWhere: "（紧接标记之后）", kBs: "取消缩进，或去掉行首标记",

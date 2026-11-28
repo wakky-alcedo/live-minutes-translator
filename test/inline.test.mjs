@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseInline, toggleWrap, insertLink } from "../public/inline.mjs";
+import { parseInline, toggleWrap, insertLink, linkUrlAt } from "../public/inline.mjs";
 import { cleanLine, acceptable } from "../server/llm/parse.mjs";
 
 const back = toks => toks.map(t => t.type === "text" ? t.text : t.open + t.inner + t.close).join("");
@@ -39,4 +39,14 @@ test("translations keep inline markers through cleanLine and acceptable", () => 
     assert.equal(cleanLine(out, src), out);
     assert.ok(acceptable(out, src, { tgt: "en" }), out);
   }
+});
+
+test("linkUrlAt: the link under an offset, markers counted", () => {
+  const line = "- 詳細は[議事録](https://example.com/a)と[別](http://x.jp)へ";
+  assert.equal(linkUrlAt(line, 0), null);                       // on the list marker
+  assert.equal(linkUrlAt(line, 6), "https://example.com/a");    // on 議事録
+  assert.equal(linkUrlAt(line, line.indexOf("example")), "https://example.com/a");
+  assert.equal(linkUrlAt(line, line.indexOf("別")), "http://x.jp");
+  assert.equal(linkUrlAt(line, line.indexOf("と")), null);
+  assert.equal(linkUrlAt("**[太字ではない](u)**", 3), null);   // flat parsing: bold wins, no link inside
 });

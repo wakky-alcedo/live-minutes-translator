@@ -1,6 +1,7 @@
 /* Inline Markdown inside one line's body: **bold**, *italic*, ~~strike~~, `code`, [text](url).
    Flat (no nesting): enough for minutes, and the raw text is what is stored and translated.
    Shared by the browser (display, shortcuts) and the tests. */
+import { parse } from "./line.mjs";
 
 const RULES = [
   { type: "code",   re: /`([^`\n]+)`/y,               open: "`",  close: "`" },
@@ -60,4 +61,16 @@ export function insertLink(text, a, b) {
   const ins = "[" + sel + "]()";
   const c = a + ins.length - 1;
   return { text: text.slice(0, a) + ins + text.slice(b), a: c, b: c };
+}
+
+/* URL of the [text](url) link at offset off of a whole line (marker included), or null */
+export function linkUrlAt(text, off) {
+  const p = parse(text);
+  let pos = p.pre.length;
+  for (const tok of parseInline(p.body)) {
+    const len = tok.type === "text" ? tok.text.length : tok.open.length + tok.inner.length + tok.close.length;
+    if (tok.type === "link" && off >= pos && off < pos + len) return tok.close.slice(2, -1);
+    pos += len;
+  }
+  return null;
 }

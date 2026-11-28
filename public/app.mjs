@@ -1,6 +1,6 @@
 import { LANGS, ALL, parse, continuation, norm, textOf, verOf, lineOf, needsTranslation } from "./line.mjs";
 import { connect } from "./sync.mjs";
-import { parseInline, toggleWrap, insertLink } from "./inline.mjs";
+import { parseInline, toggleWrap, insertLink, linkUrlAt } from "./inline.mjs";
 import { t, uiLang, setUiLang, applyStatic } from "./i18n.mjs";
 
 let sync = null;
@@ -79,6 +79,7 @@ function inlineNodes(body) {
     if (tok.type === "text") return document.createTextNode(tok.text);
     const el = document.createElement(INLINE_TAG[tok.type]);
     el.className = "il il-" + tok.type;
+    if (tok.type === "link") el.title = t("link.open");
     const mark = t => { const m = document.createElement("span"); m.className = "im"; m.textContent = t; return m; };
     el.append(mark(tok.open), document.createTextNode(tok.inner), mark(tok.close));
     return el;
@@ -167,6 +168,22 @@ function onFormatKey(ed, e) {
   return true;
 }
 
+/* Ctrl+click (⌘+click on a Mac) on a [text](url) link opens it in a new tab.
+   The link is found from the text and the click position, so it also works on the line being
+   edited (not rendered yet). Only http, https and mailto are opened. */
+function safeUrl(u) {
+  try { const x = new URL(u); return ["http:", "https:", "mailto:"].includes(x.protocol) ? x.href : null; } catch { return null; }
+}
+function onLinkClick(ed, e) {
+  if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return;
+  const c = caretInfo(ed);
+  if (!c) return;
+  const url = safeUrl(linkUrlAt(norm(c.div.textContent), c.off) || "");
+  if (!url) return;
+  e.preventDefault();
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 function setText(div, text, caretAt) {
   renderBlock(div, text);
   if (caretAt != null) placeCaret(div, Math.max(0, Math.min(caretAt, text.length)));
@@ -233,6 +250,7 @@ function makeEditor(lang) {
     if (onFormatKey(ed, e)) return;
     if (e.key === "Tab" && !e.isComposing) onTab(ed, e);
   });
+  ed.addEventListener("click", e => onLinkClick(ed, e));
   ed.addEventListener("focusout", () => setActive(ed, null));
   return ed;
 }
