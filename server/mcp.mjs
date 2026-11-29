@@ -134,7 +134,7 @@ export function makeMcp({ store, hub, queue, name = "MCP", version = "0.1.0", lo
           protocolVersion: PROTOCOLS.includes(want) ? want : PROTOCOLS[0],
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: "live-minutes-translator", version },
-          instructions: "Trilingual (Japanese / English / Simplified Chinese) live meeting minutes. Documents have tabs; tabs have lines of Markdown. A line written in one language is translated into the other two by the server. Use list_documents first, then read_document (with_ids when you will edit).",
+          instructions: "Trilingual (Japanese / English / Simplified Chinese) live meeting minutes. Documents have tabs; tabs have lines of Markdown. A line written in one language is translated into the other two by the server. Inline formatting: **bold**, *italic*, ~~strike~~, `code`, [text](url), [text](#<line id>) (a link to a heading), ==highlight==, [text]{.red|orange|green|blue|purple} (text colour). Use list_documents first, then read_document (with_ids when you will edit).",
         });
       }
       case "ping": return ok({});

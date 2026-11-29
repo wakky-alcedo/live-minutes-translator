@@ -265,6 +265,35 @@ export function openStore(dir, { file = "minutes.db", keepVersions = 200, docTit
       tx(() => list.forEach((x, i) => { if (x.ord !== i + 1) { x.ord = i + 1; saveTab(x); } }));
       return true;
     },
+    /* a new document with the same tabs and lines (new ids; links to headings point into the copy) */
+    copyDoc(src, title) {
+      const from = docs.get(src);
+      if (!from) return null;
+      const now = Date.now();
+      const doc = { id: newId(), title: cleanTitle(title) || from.title, created: now, updated: now, deleted: null };
+      const ids = new Map();
+      for (const t of tabsOf(src)) for (const r of lines.get(t.id)) ids.set(r.id, newId());
+      const relink = s => typeof s === "string" ? s.replace(/\]\(#([a-z0-9]{6,40})\)/g, (m, id) => ids.has(id) ? `](#${ids.get(id)})` : m) : s;
+      let first = null;
+      tx(() => {
+        saveDoc(doc); docs.set(doc.id, doc);
+        for (const t of tabsOf(src)) {
+          const tab = { id: newId(), doc: doc.id, title: t.title, ord: t.ord };
+          saveTab(tab); tabs.set(tab.id, tab); lines.set(tab.id, []);
+          first = first || tab.id;
+          for (const r of lines.get(t.id)) {
+            const d = structuredClone(r.d);
+            for (const l of ALL) if (d[l]) d[l].t = relink(d[l].t);
+            addLine(tab.id, ids.get(r.id), d);
+          }
+          lines.get(tab.id).sort(byOrder);
+        }
+      });
+      return { doc: doc.id, tab: first };
+    },
+    linesOf: doc => tabsOf(doc).reduce((n, t) => n + lines.get(t.id).length, 0),
+    /* the document as it is now: {tabs: [{id, title, lines}]} */
+    data: doc => docs.has(doc) ? docData(doc) : null,
     /* headings of every tab of a document, for links to a heading: [{tab, id, pre, t: {ja, en, zh}}] */
     headings(doc) {
       const out = [];

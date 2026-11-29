@@ -191,3 +191,21 @@ test("each connection sees only its own tab; documents, versions and restore", a
     for (const c of [x, y, z, h]) c.ws.close();
   } finally { await a.close(); }
 });
+
+test("copy: same tabs and lines under new ids; heading links point into the copy", () => {
+  const s = openStore(":memory:");
+  const { doc, tab } = s.createDoc("元");
+  const t2 = s.createTab(doc, "二");
+  s.put("head0001", { ...line(1, "見出し"), pre: "## " }, tab);
+  s.put("link0001", line(1, "[見出し](#head0001) と [外](#other00001)"), t2);
+  const c = s.copyDoc(doc, "元 のコピー");
+  assert.equal(s.doc(c.doc).title, "元 のコピー");
+  const tabs = s.tabsOf(c.doc);
+  assert.deepEqual(tabs.map(t => t.title), [s.tab(tab).title, "二"]);
+  const [h] = s.list(tabs[0].id), [l] = s.list(tabs[1].id);
+  assert.notEqual(h.id, "head0001");
+  assert.equal(h.d.pre, "## ");
+  assert.equal(l.d.ja.t, `[見出し](#${h.id}) と [外](#other00001)`);
+  assert.equal(s.get("link0001").ja.t, "[見出し](#head0001) と [外](#other00001)", "the original is untouched");
+  assert.equal(s.linesOf(c.doc), 2);
+});

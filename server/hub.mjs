@@ -3,9 +3,10 @@
    client -> server:
      {t:"open", rid?, tab}                                   look at another tab (or "home")
      {t:"commit", rid, id, lang, text, order?, tab?}         tab: for a new line (default: the open tab)
-     {t:"delete", rid, id}   {t:"retryAll", rid}   {t:"clearAll", rid}      (open tab)
+     {t:"delete", rid, id}   {t:"retryAll", rid}      (open tab)
      {t:"docs", rid}                                          -> data {docs, trash}
      {t:"docNew", rid, title?, tabTitle?}                     -> data {doc, tab}
+     {t:"docCopy", rid, doc, title} -> data {doc, tab}   {t:"docData", rid, doc} -> data {title, tabs}
      {t:"docRename", rid, doc, title}  {t:"docTrash"|"docRestore"|"docPurge", rid, doc}
      {t:"tabNew", rid, doc, title?} -> data {tab}   {t:"tabRename", rid, tab, title}
      {t:"tabDelete", rid, tab}   {t:"tabMove", rid, tab, to}
@@ -203,19 +204,6 @@ export function makeHub({ store, getQueue, limits, onClear = () => {}, log = () 
           if (code === "rate_limited" || code === "queue_full") return code;
         }
         return null;
-      case "clearAll": {
-        if (!c.tab) return "gone";
-        const tab = c.tab, doc = store.docOf(tab);
-        checkpoint(doc, "clear");                        // what is thrown away stays in the history
-        forgetAll(store.clear(tab));
-        edited(doc);
-        toTab(tab, snapshot(tab));
-        docsChanged();
-        onClear();
-        log({ ev: "clear_tab", user });
-        return null;
-      }
-
       /* ---- documents ---- */
       case "docs": return { data: { docs: store.docs(), trash: store.docs({ trash: true }), trashDays: TRASH_DAYS } };
       case "docNew": {
@@ -224,6 +212,21 @@ export function makeHub({ store, getQueue, limits, onClear = () => {}, log = () 
         docsChanged();
         log({ ev: "doc_new", user });
         return { data: r };
+      }
+      case "docCopy": {
+        if (!docLive(m.doc)) return "bad_request";
+        if (store.docs().length >= L.maxDocs) return "too_many_docs";
+        if (store.count() + store.linesOf(m.doc) > L.maxLines) return "quota_exceeded";
+        const r = store.copyDoc(m.doc, m.title);
+        resume(store.tabsOf(r.doc).map(t => t.id));     // lines still waiting for a translation
+        docsChanged();
+        log({ ev: "doc_copy", user });
+        return { data: r };
+      }
+      case "docData": {                                 // the whole document, for a download
+        const d = store.doc(m.doc);
+        if (!d || d.deleted) return "bad_request";
+        return { data: { title: d.title, ...store.data(m.doc) } };
       }
       case "docRename":
         if (!store.renameDoc(m.doc, m.title)) return "bad_request";
