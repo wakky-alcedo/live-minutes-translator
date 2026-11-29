@@ -27,8 +27,16 @@ export function makeVerifier({ teamDomain, aud }, { keys } = {}) {
     const sub = typeof payload.sub === "string" && payload.sub ? payload.sub
       : typeof payload.email === "string" ? payload.email : "";
     if (!sub) throw new Error("no subject");
-    return { sub, email: typeof payload.email === "string" ? payload.email : "", exp: payload.exp };
+    const email = typeof payload.email === "string" ? payload.email : "";
+    return { sub, email, name: nameFrom(email || sub), exp: payload.exp };
   };
+}
+
+/* the name shown to the others (presence, version history): the part of the login before "@".
+   The whole address is never shown or sent to other people. */
+export function nameFrom(login) {
+  const s = String(login || "").split("@")[0].replace(/[\u0000-\u001f\u007f<>]/g, "").trim().slice(0, 32);
+  return s || "?";
 }
 
 /* the WebSocket upgrade must come from our own page */
@@ -57,7 +65,7 @@ export function tailscaleIdent(headers, allowed = []) {
   if (typeof login !== "string" || !login || login.length > 320) return null;
   const l = login.trim().toLowerCase();
   if (allowed.length && !allowed.includes(l)) return null;
-  return { sub: "ts:" + l, exp: 0 };
+  return { sub: "ts:" + l, name: nameFrom(l), exp: 0 };
 }
 
 export function originIs(headers, hostname, scheme = "https:") {

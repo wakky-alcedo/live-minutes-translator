@@ -18,6 +18,7 @@ import { ALL, textOf, imageOf } from "../public/line.mjs";
 const ALNUM = "abcdefghijklmnopqrstuvwxyz0123456789";
 export const newId = () => [...randomBytes(12)].map(b => ALNUM[b % 36]).join("");
 export const cleanTitle = (s, max = 100) => String(s ?? "").replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+const parseAuthors = s => { try { const a = JSON.parse(s || "[]"); return Array.isArray(a) ? a.filter(x => typeof x === "string") : []; } catch { return []; } };
 const byOrder = (a, b) => (a.d.order - b.d.order) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 export function openStore(dir, { file = "minutes.db", keepVersions = 200, docTitle = "議事録", tabTitle = "タブ 1" } = {}) {
@@ -61,6 +62,8 @@ export function openStore(dir, { file = "minutes.db", keepVersions = 200, docTit
     );
     CREATE INDEX IF NOT EXISTS versions_doc ON versions (doc, id);
   `);
+  /* who edited since the version before (display names, JSON array); added after versions existed */
+  if (!db.prepare("PRAGMA table_info(versions)").all().some(c => c.name === "authors")) db.exec("ALTER TABLE versions ADD COLUMN authors TEXT NOT NULL DEFAULT '[]'");
   const q = {
     lines: db.prepare("SELECT meeting, id, doc FROM blocks"),
     put: db.prepare("INSERT INTO blocks (meeting, id, ord, doc) VALUES (?, ?, ?, ?) ON CONFLICT (meeting, id) DO UPDATE SET ord = excluded.ord, doc = excluded.doc"),
@@ -72,10 +75,12 @@ export function openStore(dir, { file = "minutes.db", keepVersions = 200, docTit
     tabs: db.prepare("SELECT id, doc, title, ord FROM tabs"),
     tabPut: db.prepare("INSERT INTO tabs (id, doc, title, ord) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET title = excluded.title, ord = excluded.ord"),
     tabDel: db.prepare("DELETE FROM tabs WHERE id = ?"),
-    vAdd: db.prepare("INSERT INTO versions (doc, at, reason, label, hash, lines, imgs, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
-    vList: db.prepare("SELECT id, at, reason, label, lines FROM versions WHERE doc = ? ORDER BY id DESC"),
+    vAdd: db.prepare("INSERT INTO versions (doc, at, reason, label, hash, lines, imgs, data, authors) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+    vList: db.prepare("SELECT id, at, reason, label, lines, authors FROM versions WHERE doc = ? ORDER BY id DESC"),
+    vPrev: db.prepare("SELECT id FROM versions WHERE doc = ? AND id < ? ORDER BY id DESC LIMIT 1"),
+    vAuthors: db.prepare("UPDATE versions SET authors = ? WHERE id = ?"),
     vLast: db.prepare("SELECT id, hash FROM versions WHERE doc = ? ORDER BY id DESC LIMIT 1"),
-    vGet: db.prepare("SELECT id, doc, at, reason, label, lines, data FROM versions WHERE id = ?"),
+    vGet: db.prepare("SELECT id, doc, at, reason, label, lines, data, authors FROM versions WHERE id = ?"),
     vLabel: db.prepare("UPDATE versions SET label = ? WHERE id = ?"),
     vPrune: db.prepare("DELETE FROM versions WHERE doc = ? AND label = '' AND id NOT IN (SELECT id FROM versions WHERE doc = ? AND label = '' ORDER BY id DESC LIMIT ?)"),
     vDelDoc: db.prepare("DELETE FROM versions WHERE doc = ?"),
@@ -273,7 +278,8 @@ export function openStore(dir, { file = "minutes.db", keepVersions = 200, docTit
     /* ---- versions ---- */
     /* saves the document as it is now. Without a label, nothing is saved when it is the same as
        the last version; returns the new version's id, or null */
-    saveVersion(doc, { reason = "auto", label = "", at = Date.now() } = {}) {
+    /* authors: who edited since the last version; when nothing changed they are added to the last one */
+    saveVersion(doc, { reason = "auto", label = "", at = Date.now(), authors = [] } = {}) {
       if (!docs.has(doc)) return null;
       const data = docData(doc);
       const json = JSON.stringify(data);
@@ -281,21 +287,32 @@ export function openStore(dir, { file = "minutes.db", keepVersions = 200, docTit
       label = cleanTitle(label, 80);
       const last = q.vLast.get(doc);
       if (last && last.hash === hash) {
+        if (authors.length) {
+          const had = parseAuthors(q.vGet.get(last.id).authors);
+          const all = [...new Set([...had, ...authors])];
+          if (all.length !== had.length) q.vAuthors.run(JSON.stringify(all), last.id);
+        }
         if (label) { q.vLabel.run(label, last.id); return Number(last.id); }
         return null;
       }
       const imgs = new Set();
       let n = 0;
       for (const t of data.tabs) for (const r of t.lines) { n++; for (const l of ALL) { const m = imageOf(textOf(r.d, l)); if (m) imgs.add(m); } }
-      const r = q.vAdd.run(doc, at, reason, label, hash, n, [...imgs].join(" "), gzipSync(json));
+      const r = q.vAdd.run(doc, at, reason, label, hash, n, [...imgs].join(" "), gzipSync(json), JSON.stringify([...new Set(authors)].slice(0, 50)));
       q.vPrune.run(doc, doc, keepVersions);
       return Number(r.lastInsertRowid);
     },
-    versions: doc => q.vList.all(doc).map(v => ({ ...v, id: Number(v.id) })),
+    versions: doc => q.vList.all(doc).map(v => ({ ...v, id: Number(v.id), authors: parseAuthors(v.authors) })),
     version(id) {
       const v = q.vGet.get(id);
       if (!v) return null;
-      return { id: Number(v.id), doc: v.doc, at: v.at, reason: v.reason, label: v.label, lines: v.lines, data: JSON.parse(gunzipSync(v.data).toString("utf8")) };
+      return { id: Number(v.id), doc: v.doc, at: v.at, reason: v.reason, label: v.label, lines: v.lines, authors: parseAuthors(v.authors), data: JSON.parse(gunzipSync(v.data).toString("utf8")) };
+    },
+    /* the version saved just before this one, for showing what changed */
+    prevVersion(id) {
+      const v = q.vGet.get(id);
+      const p = v && q.vPrev.get(v.doc, id);
+      return p ? api.version(Number(p.id)) : null;
     },
     labelVersion(id, label) { return q.vLabel.run(cleanTitle(label, 80), id).changes > 0; },
     /* images any version still shows (kept by the image sweep, so restoring brings them back) */

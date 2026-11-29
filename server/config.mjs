@@ -42,6 +42,13 @@ export function loadConfig() {
       port: int("DEV_PORT", 8791),           // separate listener; the tunnel must never point here
     },
 
+    // MCP (for AI assistants): its own listener on 127.0.0.1, on only when MCP_TOKEN is set
+    mcp: {
+      port: int("MCP_PORT", 8794),
+      token: env("MCP_TOKEN"),
+      name: env("MCP_NAME", "MCP"),          // the editor's name in presence and version history
+    },
+
     limits: {
       maxLineChars: int("MAX_LINE_CHARS", 500),      // longer lines are saved but not translated
       maxStoreChars: int("MAX_STORE_CHARS", 4000),   // longer lines are refused
@@ -73,7 +80,8 @@ export function loadConfig() {
     if (!cfg.dev.noAuth && !ts.enabled) throw new Error("missing or invalid settings: " + miss.join(", "));
     cfg.access = null;
   }
-  const ports = [cfg.access && cfg.port, ts.enabled && ts.port, cfg.dev.noAuth && cfg.dev.port].filter(Boolean);
-  if (new Set(ports).size !== ports.length) throw new Error("APP_PORT, TS_PORT and DEV_PORT must differ");
+  if (cfg.mcp.token && cfg.mcp.token.length < 32) throw new Error("MCP_TOKEN must be at least 32 characters (openssl rand -hex 32)");
+  const ports = [cfg.access && cfg.port, ts.enabled && ts.port, cfg.dev.noAuth && cfg.dev.port, cfg.mcp.token && cfg.mcp.port].filter(Boolean);
+  if (new Set(ports).size !== ports.length) throw new Error("APP_PORT, TS_PORT, DEV_PORT and MCP_PORT must differ");
   return cfg;
 }

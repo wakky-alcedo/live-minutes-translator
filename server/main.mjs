@@ -14,6 +14,7 @@ import { openImages, IMAGE_TYPES } from "./images.mjs";
 import { makeQueue } from "./queue.mjs";
 import { makeHub } from "./hub.mjs";
 import { makeTranslator } from "./llm/index.mjs";
+import { makeMcp, bearerOk } from "./mcp.mjs";
 import { needsTranslation, IMG_NAME_RE } from "../public/line.mjs";
 
 export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet = false } = {}) {
@@ -79,7 +80,7 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
 
   if (cfg.dev.noAuth) {
     let devOrigins = new Set();
-    const devIdent = req => ({ sub: "dev:" + ((new URL(req.url, "http://x").searchParams.get("as") || "local").replace(/[^a-z0-9_-]/gi, "").slice(0, 20) || "local"), exp: 0 });
+    const devIdent = req => { const n = (new URL(req.url, "http://x").searchParams.get("as") || "local").replace(/[^a-z0-9_-]/gi, "").slice(0, 20) || "local"; return { sub: "dev:" + n, name: n, exp: 0 }; };
     const server = http.createServer((req, res) => {
       if (viaCloudflare(req.headers)) return deny(res, 401);
       serve(req, res, devIdent(req), h => devOrigins.has(h.origin));
@@ -94,6 +95,22 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
     const p = server.address().port;
     devOrigins = new Set([`http://127.0.0.1:${p}`, `http://localhost:${p}`]);
     if (!quiet) console.warn(`WARNING: DEV_NO_AUTH is on. http://127.0.0.1:${p} has no login. Do not point the tunnel at it.`);
+  }
+
+  /* MCP: bearer token only, never through Cloudflare, never from a browser page (no Origin) */
+  let mcp = null;
+  if (cfg.mcp?.token) {
+    mcp = makeMcp({ store, hub, queue: () => queue, name: cfg.mcp.name, log });
+    const server = http.createServer(async (req, res) => {
+      const bad = (status, msg) => { res.writeHead(status, { "content-type": "application/json", ...(status === 401 ? { "www-authenticate": "Bearer" } : {}) }); res.end(JSON.stringify({ error: msg })); };
+      if (viaCloudflare(req.headers)) return bad(401, "unauthorized");
+      if (req.headers.origin) return bad(403, "forbidden");
+      if (pathOf(req) !== "/mcp") return bad(404, "not found");
+      if (!bearerOk(req.headers, cfg.mcp.token)) { log({ ev: "mcp_bad_token" }); return bad(401, "unauthorized"); }
+      try { await mcp.handle(req, res); }
+      catch (e) { log({ ev: "mcp_http_error", err: String(e?.message || e) }); if (!res.headersSent) bad(500, "server error"); }
+    });
+    servers.push(await listen(server, cfg.mcp.port));
   }
 
   function listen(server, port) {
@@ -157,7 +174,7 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
     store.close();
   }
 
-  return { servers, store, images, queue, hub, close, ports: servers.map(s => s.address().port) };
+  return { servers, store, images, queue, hub, mcp, close, ports: servers.map(s => s.address().port) };
 }
 
 const wsOpts = req => { try { return { tab: new URL(req.url, "http://x").searchParams.get("tab") || null }; } catch { return {}; } };

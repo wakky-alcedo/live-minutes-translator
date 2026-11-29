@@ -15,9 +15,11 @@
      {t:"version", rid, id} -> data {id, doc, at, reason, label, data:{tabs}}
      {t:"versionSave", rid, doc, label} -> data {id}   {t:"versionLabel", rid, id, label}
      {t:"restore", rid, id}
+     {t:"cursor", id?, lang?, a?, b?}                         where this person's caret is (no id: none); not acked
    server -> client:
      {t:"docs", docs}                                         every live document with its tabs; on connect and on every change
-     {t:"snapshot", doc, tab, blocks:[{id,d}], status:{id:{busy,fail}}, limits}
+     {t:"snapshot", doc, tab, blocks:[{id,d}], status:{id:{busy,fail}}, limits, you}      you: this connection's id
+     {t:"presence", doc, peers:[{cid, name, tab, cursor}]}    who has the document open, and where their caret is
      {t:"upsert", tab, id, d} | {t:"delete", tab, id} | {t:"status", tab, id, busy, fail}   (open tab only)
      {t:"versionsChanged", doc}
      {t:"gone"}                                              the open document went to the trash: back to the list
@@ -26,17 +28,19 @@
                 4400 = protocol error, 4429 = too many messages.                                    */
 import { randomBytes } from "node:crypto";
 import { ALL, parse, norm, textOf, needsTranslation, imageOf } from "../public/line.mjs";
+import { nameFrom } from "./auth.mjs";
 
 const ID_RE = /^[a-z0-9]{6,40}$/;
 const rid = () => randomBytes(9).toString("base64url");
 const TRASH_DAYS = 30;
 
 export function makeHub({ store, getQueue, limits, onClear = () => {}, log = () => {} }) {
-  const clients = new Map();               // ws -> {tab}   (tab null: the document list)
+  const clients = new Map();               // ws -> client {ws, tab, user, name, cid, cursor}   (tab null: the document list)
+  let actor = null;                        // the client whose message is being handled (for "who edited")
   const queue = () => getQueue();
   const L = { maxDocs: 500, maxTabsPerDoc: 50, versionQuietMs: 120_000, versionMaxMs: 600_000, ...limits };
 
-  const send = (ws, m) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)); };
+  const send = (ws, m) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
   const toTab = (tab, m) => { if (!tab) return; const s = JSON.stringify(m); for (const [ws, c] of clients) if (c.tab === tab && ws.readyState === 1) ws.send(s); };
   const toAll = m => { const s = JSON.stringify(m); for (const ws of clients.keys()) if (ws.readyState === 1) ws.send(s); };
 
@@ -64,31 +68,60 @@ export function makeHub({ store, getQueue, limits, onClear = () => {}, log = () 
     if (doc) return store.tabsOf(doc)[0]?.id || store.defaultTab();
     return store.defaultTab() || store.createDoc().tab;
   }
-  function look(ws, tab) {
-    const c = clients.get(ws);
-    if (!c) return;
-    c.tab = tab;
-    if (tab) send(ws, snapshot(tab));
+  function look(c, tab) {
+    const before = c.tab ? store.docOf(c.tab) : null;
+    c.tab = tab; c.cursor = null;
+    if (tab && c.ws) send(c.ws, { ...snapshot(tab), you: c.cid });
+    presenceChanged(before);
+    presenceChanged(tab ? store.docOf(tab) : null);
+  }
+
+  /* ---- presence: who has each document open, and where their caret is (sent at most every 60 ms) ---- */
+  const presencePending = new Set();
+  let presenceTimer = null;
+  function presenceChanged(doc) {
+    if (!doc) return;
+    presencePending.add(doc);
+    if (!presenceTimer) presenceTimer = setTimeout(flushPresence, 60);
+  }
+  function flushPresence() {
+    presenceTimer = null;
+    const docs = [...presencePending]; presencePending.clear();
+    const all = [...clients.values()].filter(c => c.tab);
+    for (const doc of docs) {
+      const on = all.filter(c => store.docOf(c.tab) === doc);
+      const m = JSON.stringify({ t: "presence", doc, peers: on.map(c => ({ cid: c.cid, name: c.name, tab: c.tab, cursor: c.cursor })) });
+      for (const c of on) if (c.ws.readyState === 1) c.ws.send(m);
+    }
+  }
+  const okOff = n => Number.isInteger(n) && n >= 0 && n <= 100_000;
+  function setCursor(c, m) {
+    const cur = (typeof m.id === "string" && ID_RE.test(m.id) && ALL.includes(m.lang) && okOff(m.a) && okOff(m.b))
+      ? { id: m.id, lang: m.lang, a: m.a, b: m.b } : null;
+    if (JSON.stringify(cur) === JSON.stringify(c.cursor)) return;
+    c.cursor = cur;
+    if (c.tab) presenceChanged(store.docOf(c.tab));
   }
   /* after tabs or documents went away: anyone looking at a deleted tab goes to the first tab of its
      document (gone: tab -> doc); when the document itself is gone, back to the document list */
   function rehome(gone) {
-    for (const [ws, c] of clients) {
+    for (const c of clients.values()) {
       if (!c.tab || store.liveTab(c.tab)) continue;
       const doc = gone.get(c.tab);
-      if (doc && docLive(doc)) look(ws, resolveTab(null, doc));
-      else { c.tab = null; send(ws, { t: "gone" }); }
+      if (doc && docLive(doc)) look(c, resolveTab(null, doc));
+      else { look(c, null); send(c.ws, { t: "gone" }); }
     }
   }
 
   /* ---- versions: one after editing pauses (quiet), at least every versionMaxMs while it goes on ---- */
-  const dirty = new Map();                 // doc -> {first, timer}
+  const dirty = new Map();                 // doc -> {first, timer, authors}
   function edited(doc) {
     if (!doc) return;
     const now = Date.now();
     store.touch(doc, now);
     let s = dirty.get(doc);
-    if (!s) { s = { first: now, timer: 0 }; dirty.set(doc, s); }
+    if (!s) { s = { first: now, timer: 0, authors: new Set() }; dirty.set(doc, s); }
+    if (actor) s.authors.add(actor.name);
     clearTimeout(s.timer);
     s.timer = setTimeout(() => checkpoint(doc), Math.max(0, Math.min(L.versionQuietMs, s.first + L.versionMaxMs - now)));
     s.timer.unref?.();
@@ -96,7 +129,7 @@ export function makeHub({ store, getQueue, limits, onClear = () => {}, log = () 
   function checkpoint(doc, reason = "auto", label = "") {
     const s = dirty.get(doc);
     if (s) { clearTimeout(s.timer); dirty.delete(doc); }
-    const id = store.saveVersion(doc, { reason, label });
+    const id = store.saveVersion(doc, { reason, label, authors: s ? [...s.authors] : [] });
     if (id) toAll({ t: "versionsChanged", doc });
     return id;
   }
@@ -108,7 +141,7 @@ export function makeHub({ store, getQueue, limits, onClear = () => {}, log = () 
   }
   const docLive = doc => { const d = store.doc(doc); return !!d && !d.deleted; };
 
-  function commit(user, c, m) {
+  function commit(c, m) {
     const { id, lang } = m;
     if (!ID_RE.test(id) || !ALL.includes(lang) || typeof m.text !== "string") return "bad_request";
     const text = norm(m.text);
@@ -131,20 +164,26 @@ export function makeHub({ store, getQueue, limits, onClear = () => {}, log = () 
     const last = store.list(tab).at(-1);
     const order = known ? known.order
       : (Number.isFinite(m.order) ? m.order : (last ? last.d.order + 1 : 1));
-    const d = { ...(known || {}), order, pre: p.pre, src: lang, ver, at: Date.now(), [lang]: { t: p.body, ver } };
+    const d = { ...(known || {}), order, pre: p.pre, src: lang, ver, at: Date.now(), by: c.name, [lang]: { t: p.body, ver } };
     if (imageOf(p.body)) for (const l of ALL) d[l] = { t: p.body, ver };   // an image is the same in every language
     store.put(id, d, tab);
     onUpdate(id);
     edited(store.docOf(tab));
-    queue().enqueue(id, user);
-    return null;
+    queue().enqueue(id, c.agent ? "system" : c.user);
+    return { data: { id, tab } };
   }
 
-  /* returns an error code, or null, or {data} */
-  function handle(ws, user, m) {
-    const c = clients.get(ws);
+  /* runs one message for a client (a WebSocket, or an agent such as the MCP server).
+     Returns an error code, or null, or {data} */
+  function exec(c, m) {
+    actor = c;
+    try { return handle(c, m); } finally { actor = null; }
+  }
+  function handle(c, m) {
+    const user = c.user;
     switch (m.t) {
-      case "commit": return commit(user, c, m);
+      case "commit": return commit(c, m);
+      case "cursor": setCursor(c, m); return null;
       case "delete": {
         if (!ID_RE.test(m.id)) return "bad_request";
         const tab = store.tabOf(m.id);
@@ -153,7 +192,7 @@ export function makeHub({ store, getQueue, limits, onClear = () => {}, log = () 
       }
       case "open": {
         if (typeof m.tab !== "string") return "bad_request";
-        look(ws, resolveTab(m.tab));
+        look(c, resolveTab(m.tab));
         return null;
       }
       case "retryAll":
@@ -263,7 +302,9 @@ export function makeHub({ store, getQueue, limits, onClear = () => {}, log = () 
         return { data: store.versions(m.doc) };
       case "version": {
         const v = Number.isInteger(m.id) ? store.version(m.id) : null;
-        return v ? { data: v } : "not_found";
+        if (!v) return "not_found";
+        if (m.prev) v.prev = store.prevVersion(m.id);     // to show what changed in this version
+        return { data: v };
       }
       case "versionSave": {
         if (!docLive(m.doc)) return "bad_request";
@@ -284,7 +325,7 @@ export function makeHub({ store, getQueue, limits, onClear = () => {}, log = () 
         resume(r.tabs.filter(t => store.liveTab(t)));
         store.touch(v.doc);
         docsChanged();
-        for (const [ws, cc] of clients) if (cc.tab && r.tabs.includes(cc.tab) && store.liveTab(cc.tab)) send(ws, snapshot(cc.tab));
+        for (const cc of clients.values()) if (cc.tab && r.tabs.includes(cc.tab) && store.liveTab(cc.tab)) send(cc.ws, { ...snapshot(cc.tab), you: cc.cid });
         rehome(before);
         toAll({ t: "versionsChanged", doc: v.doc });
         log({ ev: "restore", user });
@@ -295,8 +336,8 @@ export function makeHub({ store, getQueue, limits, onClear = () => {}, log = () 
   }
 
   function attach(ws, ident, { tab } = {}) {
-    const user = ident.sub;
-    clients.set(ws, { tab: null });
+    const c = { ws, tab: null, user: ident.sub, name: ident.name || nameFrom(ident.sub), cid: rid(), cursor: null };
+    clients.set(ws, c);
     ws.isAlive = true;
     let budget = { n: 0, at: Date.now() };
     let expTimer = null;
@@ -313,15 +354,21 @@ export function makeHub({ store, getQueue, limits, onClear = () => {}, log = () 
       try { m = isBinary ? null : JSON.parse(raw.toString("utf8")); } catch { m = null; }
       if (!m || typeof m !== "object" || typeof m.t !== "string") { ws.close(4400, "bad message"); return; }
       let r;
-      try { r = handle(ws, user, m); }
+      if (m.t === "cursor") {                          // caret moves: cheap, frequent, no ack, own limit
+        const now2 = Date.now();
+        if (now2 - (c.cursorAt || 0) < 80) return;
+        c.cursorAt = now2;
+        budget.n--;
+      }
+      try { r = exec(c, m); }
       catch (e) { r = "server_error"; log({ ev: "handle_error", t: m.t, err: String(e?.message || e) }); }
       const code = typeof r === "string" ? r : null;
       if (m.rid !== undefined) send(ws, { t: "ack", rid: String(m.rid).slice(0, 40), ok: !code, code: code || undefined, data: r && typeof r === "object" ? r.data : undefined });
     });
-    ws.on("close", () => { clients.delete(ws); clearTimeout(expTimer); });
+    ws.on("close", () => { clients.delete(ws); clearTimeout(expTimer); if (c.tab) presenceChanged(store.docOf(c.tab)); });
     ws.on("error", () => {});
     send(ws, docsMsg());
-    look(ws, resolveTab(typeof tab === "string" && tab ? tab : null));
+    look(c, resolveTab(typeof tab === "string" && tab ? tab : null));
   }
 
   /* keep the tunnel from idling the connection out, and drop dead peers */
@@ -342,5 +389,7 @@ export function makeHub({ store, getQueue, limits, onClear = () => {}, log = () 
   setTimeout(purge, 0).unref?.();
   const purgeTimer = setInterval(purge, 6 * 3600_000); purgeTimer.unref();
 
-  return { attach, onStatus, onUpdate, clients: clients.keys.bind(clients), flushVersions, stop: () => { clearInterval(beat); clearInterval(purgeTimer); flushVersions(); } };
+  /* a client without a connection, for the MCP server: same rules, shown as `name` in the history */
+  const agent = (name, user = "agent:" + name) => ({ ws: null, tab: null, user, name, cid: rid(), cursor: null, agent: true });
+  return { attach, exec, agent, onStatus, onUpdate, clients: clients.keys.bind(clients), flushVersions, stop: () => { clearInterval(beat); clearInterval(purgeTimer); flushVersions(); } };
 }
