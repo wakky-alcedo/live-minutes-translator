@@ -70,13 +70,29 @@ export function insertLink(text, a, b) {
 /* URL of the [text](url) link at offset off of a whole line (marker included), or null */
 export function linkUrlAt(text, off) {
   const p = parse(text);
-  let pos = p.pre.length;
-  for (const tok of parseInline(p.body)) {
+  return linkIn(p.body, off - p.pre.length, 0);
+}
+/* nested like the display: a link inside **bold** or a colour counts (code stays code) */
+function linkIn(body, off, depth) {
+  let pos = 0;
+  for (const tok of parseInline(body)) {
     const len = tok.type === "text" ? tok.text.length : tok.open.length + tok.inner.length + tok.close.length;
-    if (tok.type === "link" && off >= pos && off < pos + len) return tok.close.slice(2, -1);
+    if (tok.type !== "text" && off >= pos && off < pos + len) {
+      if (tok.type === "link") return tok.close.slice(2, -1);
+      if (tok.type === "code" || depth > 2) return null;
+      return linkIn(tok.inner, off - pos - tok.open.length, depth + 1);
+    }
     pos += len;
   }
   return null;
+}
+
+/* the address a Ctrl+click opens, or null: http, https and mailto only. An address written
+   without a scheme (example.com, www.example.com/a) is taken as https. */
+export function openableUrl(u) {
+  u = String(u || "").trim();
+  if (/^(?:www\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$/i.test(u)) u = "https://" + u;
+  try { const x = new URL(u); return ["http:", "https:", "mailto:"].includes(x.protocol) ? x.href : null; } catch { return null; }
 }
 
 /* colour [a, b) of a whole line. Inside (or exactly over) a coloured span: change its colour, or

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseInline, toggleWrap, insertLink, linkUrlAt } from "../public/inline.mjs";
+import { parseInline, toggleWrap, insertLink, linkUrlAt, openableUrl } from "../public/inline.mjs";
 import { cleanLine, acceptable } from "../server/llm/parse.mjs";
 
 const back = toks => toks.map(t => t.type === "text" ? t.text : t.open + t.inner + t.close).join("");
@@ -48,7 +48,10 @@ test("linkUrlAt: the link under an offset, markers counted", () => {
   assert.equal(linkUrlAt(line, line.indexOf("example")), "https://example.com/a");
   assert.equal(linkUrlAt(line, line.indexOf("別")), "http://x.jp");
   assert.equal(linkUrlAt(line, line.indexOf("と")), null);
-  assert.equal(linkUrlAt("**[太字ではない](u)**", 3), null);   // flat parsing: bold wins, no link inside
+  assert.equal(linkUrlAt("**[太字のリンク](u)**", 3), "u");     // nested, as displayed
+  assert.equal(linkUrlAt("==[マーカー](w)==", 3), "w");
+  assert.equal(linkUrlAt("`[コード](u)`", 3), null);           // code stays code
+
 });
 
 test("colours and highlights: parsed, nested text kept, set / changed / removed", async () => {
@@ -67,4 +70,15 @@ test("colours and highlights: parsed, nested text kept, set / changed / removed"
   assert.deepEqual(setColor("- [予算]{.red}を確認", 3, 4, null), { text: "- 予算を確認", a: 2, b: 4 });
   assert.equal(setColor("a [b] c", 0, 5, "red").text, "a [b] c", "brackets in the selection: unchanged");
   assert.equal(setColor("abc", 1, 1, "red").text, "abc", "nothing selected: unchanged");
+});
+
+test("openableUrl: http(s) and mailto; a bare address means https", () => {
+  assert.equal(openableUrl("https://example.com/a"), "https://example.com/a");
+  assert.equal(openableUrl("alcedoworks.com"), "https://alcedoworks.com/");
+  assert.equal(openableUrl("www.example.co.jp/x?y=1"), "https://www.example.co.jp/x?y=1");
+  assert.equal(openableUrl("mailto:a@example.com"), "mailto:a@example.com");
+  assert.equal(openableUrl("javascript:alert(1)"), null);
+  assert.equal(openableUrl("#2tg86s35mx1yth2v"), null);
+  assert.equal(openableUrl(""), null);
+  assert.equal(openableUrl("メモ"), null);
 });

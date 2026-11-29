@@ -207,6 +207,22 @@ ok(!(await A.$("#btn-clear")), "there is no button to empty a tab");
   pos = await textPos("メ");
   [pop] = await Promise.all([A.waitForEvent("popup", { timeout: 1500 }).catch(() => null), ctrlClick(pos)]);
   ok(!pop, "Ctrl+click outside the link opens nothing");
+  // an address without https:// opens as https; a link inside bold works too
+  await (await last()).click();
+  await A.keyboard.press("End");
+  for (let i = 0; i < 3 && (await raw()).trim(); i++) await A.keyboard.press("Enter");
+  await A.keyboard.type(`**[太字の中](www.example.org/x)** と [省略](example.com)`);
+  const id3 = await (await last()).getAttribute("data-id");
+  await A.keyboard.press("Enter");
+  await sleep(300);
+  const pos3 = await A.evaluate(([ed, id]) => [...document.querySelector(`${ed} > .blk[data-id="${id}"]`).querySelectorAll(".il-link")]
+    .map(e => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }), [ed, id3]);
+  ok(pos3.length === 2, "a link inside bold renders as a link too");
+  await A.evaluate(() => { window._open = window.open; window._opened = []; window.open = u => { window._opened.push(u); return null; }; });
+  await ctrlClick(pos3[1]);
+  await ctrlClick(pos3[0]);
+  const opened = await A.evaluate(() => { window.open = window._open; return window._opened; });
+  ok(JSON.stringify(opened) === JSON.stringify(["https://example.com/", "https://www.example.org/x"]), "Ctrl+click opens bare addresses as https, also inside bold: " + JSON.stringify(opened));
   // only http(s) and mailto
   await (await last()).click();
   await A.keyboard.press("End");

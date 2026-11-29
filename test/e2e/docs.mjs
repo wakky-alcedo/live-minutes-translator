@@ -15,7 +15,9 @@ const ok = (cond, msg) => { console.log((cond ? "PASS " : "FAIL ") + msg); if (!
 const URL0 = "http://127.0.0.1:8792/?as=";
 
 const browser = await chromium.launch();
-const A = await (await browser.newContext({ locale: "ja-JP", viewport: { width: 1400, height: 900 } })).newPage();
+const ctxA = await browser.newContext({ locale: "ja-JP", viewport: { width: 1400, height: 900 } });
+await ctxA.grantPermissions(["clipboard-read", "clipboard-write"]);
+const A = await ctxA.newPage();
 const B = await (await browser.newContext({ locale: "ja-JP", viewport: { width: 1400, height: 900 } })).newPage();
 const errs = [];
 for (const p of [A, B]) p.on("pageerror", e => errs.push(String(e)));
@@ -73,13 +75,19 @@ ok(new URL(A.url()).hash.startsWith("#/" + tab1), "the click opened the first ta
 const flashed = await A.$$eval("#sheets .blk.flash", ds => ds.map(d => d.textContent));
 ok(flashed.length && flashed[0].includes("日程"), "the heading is highlighted: " + JSON.stringify(flashed));
 
-// 6. outline click scrolls; the link button inserts at the caret
+// 6. outline click scrolls; the link button copies [heading](#id), which pastes as a link
 await A.click("#sheets .ed .blk:nth-child(2)");                  // "予算について"
 await A.keyboard.press("End");
 await A.keyboard.type(" → ");
 await A.click("#outline .ol-item:nth-child(3) .ol-ins", { force: true });
 await sleep(200);
-ok((await lines(A))[1].startsWith("予算について → [日程](#"), "the outline link button inserts at the caret: " + (await lines(A))[1]);
+const clip = await A.evaluate(() => navigator.clipboard.readText());
+ok(/^\[日程\]\(#[a-z0-9]+\)$/.test(clip), "the outline link button copies the heading link: " + clip);
+ok((await lines(A))[1] === "予算について → ", "copying does not change the text: " + (await lines(A))[1]);
+ok((await A.textContent("#notices")).includes("コピーしました"), "a notice says it was copied");
+await A.keyboard.press("Control+V");
+await sleep(200);
+ok((await lines(A))[1] === "予算について → " + clip, "pasting puts the link at the caret: " + (await lines(A))[1]);
 await A.keyboard.press("Enter");
 await sleep(500);
 

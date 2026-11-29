@@ -1,7 +1,7 @@
 import { LANGS, ALL, parse, continuation, norm, textOf, verOf, lineOf, needsTranslation, imageOf, imageBody } from "./line.mjs";
 import { zip } from "./zip.mjs";
 import { connect } from "./sync.mjs";
-import { parseInline, toggleWrap, insertLink, linkUrlAt, headingTarget, headingLink, plainInline, setColor, COLORS } from "./inline.mjs";
+import { parseInline, toggleWrap, insertLink, linkUrlAt, headingTarget, headingLink, plainInline, setColor, COLORS, openableUrl } from "./inline.mjs";
 import { t, uiLang, setUiLang, applyStatic } from "./i18n.mjs";
 import { h } from "./dom.mjs";
 
@@ -255,10 +255,7 @@ function applyFormat(ed, what) {
 
 /* Ctrl+click (⌘+click on a Mac) on a [text](url) link opens it in a new tab.
    The link is found from the text and the click position, so it also works on the line being
-   edited (not rendered yet). Only http, https and mailto are opened. */
-function safeUrl(u) {
-  try { const x = new URL(u); return ["http:", "https:", "mailto:"].includes(x.protocol) ? x.href : null; } catch { return null; }
-}
+   edited (not rendered yet). Only http, https and mailto are opened; example.com means https. */
 function onLinkClick(ed, e) {
   if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return;
   const c = caretInfo(ed);
@@ -266,7 +263,7 @@ function onLinkClick(ed, e) {
   const raw = linkUrlAt(norm(c.div.textContent), c.off) || "";
   const target = headingTarget(raw);
   if (target) { e.preventDefault(); jumpTo(target); return; }
-  const url = safeUrl(raw);
+  const url = openableUrl(raw);
   if (!url) return;
   e.preventDefault();
   window.open(url, "_blank", "noopener,noreferrer");
@@ -873,6 +870,28 @@ function insertHeadingLink(target, label, at = null) {
 }
 const headingText = (pre, body) => plainInline(body).trim();
 
+/* the outline's link button: copy [heading](#id), to paste anywhere in this document */
+async function copyHeadingLink(target, label) {
+  const ok = await copyText(headingLink(label || t("outline.untitled"), target));
+  flashNotice("hlink", ok ? t("outline.copied") : t("outline.copyFailed"), ok ? "" : "warn", 4000);
+}
+/* the clipboard API needs a secure page (https or localhost); over plain http on a LAN, fall
+   back to a hidden textarea and execCommand("copy") */
+async function copyText(text) {
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch {}
+  const back = document.activeElement, sel = getSelection(), ranges = [...Array(sel.rangeCount)].map((_, i) => sel.getRangeAt(i));
+  const ta = h("textarea", { readonly: "", style: "position:fixed;top:0;left:0;opacity:0;pointer-events:none" });
+  ta.value = text;
+  document.body.append(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch {}
+  ta.remove();
+  if (back && back.focus) back.focus({ preventScroll: true });
+  sel.removeAllRanges(); for (const r of ranges) sel.addRange(r);
+  return ok;
+}
+
 /* Ctrl+Shift+K: pick a heading from any tab of this document */
 let picker = null;
 async function openPicker(ed) {
@@ -1043,9 +1062,9 @@ function renderOutline() {
     return h("li", { class: "ol-item lv" + lvl, dataset: { id } },
       h("a", { href: tabHref(curTab), class: "ol-link" + (text ? "" : " empty"), text: text || t("outline.untitled"),
         onclick: e => { e.preventDefault(); jumpTo(id); } }),
-      saved ? h("button", { type: "button", class: "icon ol-ins", title: t("outline.insert"), "aria-label": t("outline.insert") + ": " + (text || ""),
+      saved ? h("button", { type: "button", class: "icon ol-ins", title: t("outline.copy"), "aria-label": t("outline.copy") + ": " + (text || ""),
         onmousedown: e => e.preventDefault(),            // keep the caret where it is in the text
-        onclick: () => insertHeadingLink(id, text) }, linkIcon()) : null);
+        onclick: () => copyHeadingLink(id, text) }, linkIcon()) : null);
   }));
   markOutline();
 }
