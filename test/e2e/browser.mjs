@@ -80,7 +80,7 @@ ok(!(await A.textContent("#summary")).includes("未送信"), "outbox drained");
 const [dl] = await Promise.all([A.waitForEvent("download"), A.click("#btn-export")]);
 const path = await dl.path();
 const md = (await import("node:fs")).readFileSync(path, "utf8");
-ok(dl.suggestedFilename() === "minutes-ja.md" && md.startsWith("# 定例会議\n\n- 予算を確認する"), "markdown export: " + JSON.stringify(md.slice(0, 60)));
+ok(dl.suggestedFilename() === "議事録-ja.md" && md.startsWith("# 定例会議\n\n- 予算を確認する"), "markdown export: " + JSON.stringify(md.slice(0, 60)));
 
 // clear all (two-step)
 await B.click("#btn-clear");
@@ -264,12 +264,12 @@ ok((await colText(A, "ja")).filter(t => t.trim()).length <= 1, "clear all reache
     dark: document.querySelector('#opt-theme [data-i18n]').textContent, sel: document.getElementById("opt-ui").value }));
   let [c, p] = await page("en-US");
   let u = await ui(p);
-  ok(u.lang === "en" && u.title === "Trilingual Minutes" && u.all === "All three" && u.exp === "Save as Markdown" && u.help === "Writing" && /lines/.test(u.sum) && u.dark === "Dark" && u.sel === "en", "English browser: English UI " + JSON.stringify(u));
+  ok(u.lang === "en" && u.title.endsWith("Trilingual Minutes") && u.all === "All three" && u.exp === "Save as Markdown" && u.help === "Writing" && /lines/.test(u.sum) && u.dark === "Dark" && u.sel === "en", "English browser: English UI " + JSON.stringify(u));
   const enHelp = await p.textContent(".help");
   ok(!/[\u3040-\u30ff]/.test(enHelp) && enHelp.includes("Shortcuts") && enHelp.includes(" (Ctrl+B)"), "English help has no Japanese left");
   await p.selectOption("#opt-ui", "zh");
   u = await ui(p);
-  ok(u.lang === "zh-Hans" && u.title === "三语会议纪要" && u.all === "三语并列" && u.help === "写法" && /行/.test(u.sum) && u.dark === "深色", "switch to Chinese without reload " + JSON.stringify(u));
+  ok(u.lang === "zh-Hans" && u.title.endsWith("三语会议纪要") && u.all === "三语并列" && u.help === "写法" && /行/.test(u.sum) && u.dark === "深色", "switch to Chinese without reload " + JSON.stringify(u));
   await p.reload(); await p.waitForSelector("#summary b");
   ok((await ui(p)).sel === "zh" && (await ui(p)).all === "三语并列", "Chinese choice kept after reload");
   await p.click("#btn-clear");
@@ -277,13 +277,13 @@ ok((await colText(A, "ja")).filter(t => t.trim()).length <= 1, "clear all reache
   await p.click("#clear-zone >> text=取消");
   await c.close();
   [c, p] = await page("zh-CN");
-  ok((await ui(p)).title === "三语会议纪要", "Chinese browser: Chinese UI");
+  ok((await ui(p)).title.endsWith("三语会议纪要"), "Chinese browser: Chinese UI");
   await c.close();
   [c, p] = await page("ja-JP");
-  ok((await ui(p)).title === "三言語議事録" && (await ui(p)).help === "書き方", "Japanese browser: Japanese UI");
+  ok((await ui(p)).title.endsWith("三言語議事録") && (await ui(p)).help === "書き方", "Japanese browser: Japanese UI");
   await c.close();
   [c, p] = await page("fr-FR");
-  ok((await ui(p)).title === "Trilingual Minutes", "other languages fall back to English");
+  ok((await ui(p)).title.endsWith("Trilingual Minutes"), "other languages fall back to English");
   await c.close();
 }
 

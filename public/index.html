@@ -216,6 +216,163 @@ main { padding-block: 4px 60px; display: grid; gap: 18px; }
 .help kbd { border-bottom-width: 2px; }
 .legend { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; }
 
+
+/* ---- documents, tabs, outline, history ---- */
+body.home [data-doc], body.doc #home { display: none !important; }
+.preview, .hist { display: none; }
+body.hist-open .preview { display: grid; gap: 10px; }
+body.hist-open .hist { display: block; }
+body.hist-open #sheets, body.hist-open .help, body.hist-open #clear-zone, body.hist-open #btn-export { display: none !important; }
+
+.wrap { max-width: 1680px; }
+.layout { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 20px; align-items: start; }
+body.side-off .layout { grid-template-columns: minmax(0, 1fr); }
+body.side-off .side { display: none; }
+body.hist-open .layout { grid-template-columns: 236px minmax(0, 1fr) 290px; }
+body.hist-open.side-off .layout { grid-template-columns: minmax(0, 1fr) 290px; }
+body.home .layout { grid-template-columns: minmax(0, 1fr); }
+.side, .hist {
+  position: sticky; top: calc(var(--head-h, 120px) + env(safe-area-inset-top, 0px));
+  max-height: calc(100vh - var(--head-h, 120px) - 12px); overflow: auto; overscroll-behavior: contain;
+  font-size: var(--t-sm); padding-bottom: 24px;
+}
+.side-shade { display: none; }
+
+.icon {
+  background: none; border: 1px solid transparent; border-radius: 5px; color: var(--muted); cursor: pointer;
+  min-width: 26px; height: 26px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; line-height: 1;
+}
+.icon:hover { color: var(--ink); background: var(--surface); border-color: var(--line); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.armed, .menu-item.armed { color: var(--surface); background: var(--err); border-color: var(--err); }
+#btn-hist { display: inline-flex; align-items: center; gap: 6px; }
+#btn-hist[aria-pressed="true"] { background: var(--src-bg); border-color: var(--accent); color: var(--accent); }
+
+.top { align-items: center; }
+.home-link { color: inherit; text-decoration: none; }
+.home-link:hover span:first-child { text-decoration: underline; text-underline-offset: 3px; }
+.doc-title {
+  font: inherit; font-size: var(--t-lg); font-weight: 600; color: var(--ink); background: transparent;
+  border: 1px solid transparent; border-radius: 5px; padding: 1px 6px; min-width: 8ch; width: min(42ch, 60vw);
+}
+.doc-title:hover { border-color: var(--line); }
+.doc-title:focus { border-color: var(--accent); background: var(--surface); outline: none; }
+body.doc h1 .tri { display: none; }
+body.doc h1 { font-size: var(--t-sm); font-weight: 500; color: var(--muted); }
+
+.side-head { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-weight: 600; padding: 4px 4px 6px 8px; letter-spacing: 0.04em; }
+.side-head .icon { font-size: 1.1rem; }
+.tablist, .outline, .vlist, .doclist { list-style: none; margin: 0; padding: 0; }
+.tab-row { display: flex; align-items: center; gap: 2px; border-radius: 6px; padding-left: 6px; }
+.tab-row:hover { background: var(--surface); }
+.tab.current > .tab-row { background: var(--src-bg); }
+.tab-ico { flex: none; color: var(--muted); }
+.tab.current .tab-ico { color: var(--accent); }
+.tab-name { flex: 1; min-width: 0; padding: 6px 4px; color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab.current .tab-name { font-weight: 600; color: var(--accent); }
+.tab-more { opacity: 0; }
+.tab-row:hover .tab-more, .tab-more:focus-visible, .tab.current .tab-more { opacity: 1; }
+.tab-rename { flex: 1; min-width: 0; font: inherit; padding: 4px 6px; margin: 2px 0; border: 1px solid var(--accent); border-radius: 4px; background: var(--surface); color: var(--ink); }
+.outline { margin: 2px 0 8px 12px; border-left: 1px solid var(--line); }
+.ol-item { display: flex; align-items: center; gap: 2px; padding-left: calc((var(--l, 1) - 1) * 12px); }
+.ol-item.lv1 { --l: 1; } .ol-item.lv2 { --l: 2; } .ol-item.lv3 { --l: 3; } .ol-item.lv4 { --l: 4; }
+.ol-link { flex: 1; min-width: 0; padding: 3px 8px; color: var(--muted); text-decoration: none; border-left: 2px solid transparent; margin-left: -1px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ol-item.lv1 .ol-link { color: var(--ink); font-weight: 500; }
+.ol-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.ol-link.empty { font-style: italic; }
+.ol-item.here .ol-link { color: var(--accent); border-left-color: var(--accent); }
+.ol-ins { opacity: 0; min-width: 22px; height: 22px; }
+.ol-item:hover .ol-ins, .ol-ins:focus-visible { opacity: 1; }
+.ol-empty { color: var(--muted); padding: 4px 8px; font-size: var(--t-xs); line-height: 1.5; }
+
+.menu, .picker {
+  position: fixed; z-index: 40; background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / .18); padding: 4px; font-size: var(--t-sm);
+}
+.menu { display: grid; min-width: 180px; }
+.menu-item { text-align: left; background: none; border: 0; border-radius: 5px; padding: 6px 10px; cursor: pointer; }
+.menu-item:hover:not([disabled]), .menu-item:focus-visible { background: var(--src-bg); }
+.menu-item[disabled] { color: var(--muted); opacity: .5; cursor: default; }
+.menu-item.danger { color: var(--err); }
+.picker { width: 330px; padding: 8px; display: grid; gap: 6px; }
+.pk-h { font-weight: 600; color: var(--muted); font-size: var(--t-xs); padding: 0 2px; }
+.pk-q { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); color: var(--ink); }
+.pk-list { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; }
+.pk-item { display: flex; gap: 8px; align-items: baseline; padding: 5px 8px; border-radius: 5px; cursor: pointer; }
+.pk-item.lv2 { padding-left: 20px; } .pk-item.lv3 { padding-left: 32px; }
+.pk-item[aria-selected="true"] { background: var(--src-bg); }
+.pk-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-tab { color: var(--muted); font-size: var(--t-xs); flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-none { color: var(--muted); padding: 6px 8px; }
+
+/* links to a heading, and the heading they lead to */
+.il-hlink { cursor: pointer; text-decoration-style: dotted; }
+.blk.active .il-hlink { cursor: text; }
+.blk { scroll-margin-top: calc(var(--head-h, 120px) + 16px); }
+.blk.flash { animation: flash 1.4s ease-out; }
+@keyframes flash { from { background-color: color-mix(in srgb, var(--accent) 22%, transparent); } to { background-color: transparent; } }
+
+/* home */
+.homepage { display: grid; gap: 14px; max-width: 860px; }
+.home-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.home-bar h2 { font-size: var(--t-lg); margin: 0; margin-right: auto; }
+.home-q { font: inherit; font-size: var(--t-sm); padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); width: min(260px, 100%); }
+.doclist { display: grid; gap: 6px; }
+.docitem { display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding-right: 8px; }
+.docitem:hover { border-color: var(--muted); }
+.doc-link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 12px 16px; color: inherit; text-decoration: none; }
+.doc-ico { width: 22px; height: 28px; flex: none; border-radius: 3px; border: 1.5px solid var(--accent);
+  background: linear-gradient(var(--accent), var(--accent)) 4px 8px / 10px 1.5px no-repeat, linear-gradient(var(--line), var(--line)) 4px 13px / 10px 1.5px no-repeat, linear-gradient(var(--line), var(--line)) 4px 18px / 7px 1.5px no-repeat; }
+.doc-main { display: grid; min-width: 0; flex: 1; }
+.docitem-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-meta { color: var(--muted); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
+.doc-none { color: var(--muted); padding: 16px; }
+.docitem.trashed { padding: 10px 12px 10px 16px; }
+.docitem.trashed .docitem-title { font-weight: 500; color: var(--muted); }
+.home-trash summary { cursor: pointer; color: var(--muted); font-size: var(--t-sm); padding: 4px 0; }
+.home-note { color: var(--muted); font-size: var(--t-xs); margin: 4px 0 8px; }
+
+/* history */
+.hist { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.hist-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.hist-save { margin-bottom: 10px; }
+.label-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.label-in { flex: 1; min-width: 12ch; font: inherit; padding: 4px 8px; border: 1px solid var(--accent); border-radius: 5px; background: var(--paper); color: var(--ink); }
+.vlist { display: grid; gap: 2px; }
+.vitem { width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 6px; padding: 6px 8px; cursor: pointer; display: grid; gap: 1px; }
+.vitem:hover { background: var(--paper); }
+.vitem[aria-current="true"] { background: var(--src-bg); border-color: var(--accent); }
+.v-time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.v-label { color: var(--accent); font-weight: 600; }
+.v-meta { color: var(--muted); font-size: var(--t-xs); }
+.v-none, .hist-note { color: var(--muted); font-size: var(--t-xs); line-height: 1.5; }
+.hist-note { margin: 12px 2px 0; }
+.pv-bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.pv-title { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.pv-ro { font-size: var(--t-xs); color: var(--muted); border: 1px solid var(--line); border-radius: 10px; padding: 0 8px; }
+.pv-note { font-size: var(--t-sm); color: var(--warn); }
+.pv-empty { color: var(--muted); padding: 40px 0; text-align: center; }
+.pv-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 2px 12px; font-size: var(--t-sm); cursor: pointer; }
+.chip[aria-selected="true"] { background: var(--src-bg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.preview .page { background: color-mix(in srgb, var(--surface) 70%, var(--paper)); }
+.pv-blank { color: var(--muted); font-style: italic; }
+
+@media (max-width: 900px) {
+  .layout, body.hist-open .layout, body.hist-open.side-off .layout { grid-template-columns: minmax(0, 1fr); }
+  body.side-off .side, .side { display: none; }
+  body.doc.side-m .side {
+    display: block; position: fixed; z-index: 30; top: 0; left: 0; bottom: 0; width: min(300px, 86vw); max-height: none;
+    background: var(--paper); border-right: 1px solid var(--line); padding: calc(12px + env(safe-area-inset-top, 0px)) 10px 24px;
+  }
+  body.doc.side-m .side-shade { display: block; position: fixed; inset: 0; z-index: 29; background: rgb(0 0 0 / .3); }
+  .tab-more, .ol-ins { opacity: 1; }
+  body.hist-open .hist { position: static; max-height: none; order: -1; }
+  .doc-title { width: 100%; order: 3; }
+}
+
 @media (max-width: 720px) {
   .sheets { grid-template-columns: minmax(0, 1fr); }
   .page { padding: 18px 16px 32px 2px; min-height: 30vh; }
@@ -225,22 +382,26 @@ main { padding-block: 4px 60px; display: grid; gap: 18px; }
 <script src="theme.js"></script>
 <script type="module" src="app.mjs"></script>
 </head>
-<body>
+<body class="home">
 <div class="wrap">
   <header>
     <div class="top">
-      <h1><span data-i18n="title">三言語議事録</span><span class="tri">JA · EN · ZH</span></h1>
+      <button class="icon side-btn" id="btn-side" type="button" aria-label="タブと見出し" title="タブと見出し" data-i18n-aria="side.btn" data-i18n-title="side.btn" data-doc>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      </button>
+      <h1><a href="#/" class="home-link" title="ドキュメント一覧へ" data-i18n-title="home.back"><span data-i18n="title">三言語議事録</span><span class="tri">JA · EN · ZH</span></a></h1>
+      <input class="doc-title" id="doc-title" type="text" maxlength="100" autocomplete="off" spellcheck="false" aria-label="ドキュメント名" data-i18n-aria="doc.title.aria" data-doc>
       <div class="summary" id="summary"><span data-i18n="connecting">接続中…</span></div>
     </div>
     <div class="bar">
-      <nav class="tabs" id="tabs" aria-label="表示する言語" data-i18n-aria="tabs.aria">
+      <nav class="tabs" id="tabs" aria-label="表示する言語" data-i18n-aria="tabs.aria" data-doc>
         <a href="#ja" data-view="ja"><span class="dot ja"></span>日本語</a>
         <a href="#en" data-view="en"><span class="dot en"></span>English</a>
         <a href="#zh" data-view="zh"><span class="dot zh"></span>中文</a>
         <a href="#all" data-view="all" data-i18n="tabs.all">3言語並列</a>
       </nav>
       <div class="opts">
-        <label for="opt-idle"><span data-i18n="idle.label">入力が止まったら確定</span>
+        <label for="opt-idle" data-doc><span data-i18n="idle.label">入力が止まったら確定</span>
           <select id="opt-idle">
             <option value="3000" data-i18n="idle.3000">3秒後</option>
             <option value="5000" data-i18n="idle.5000">5秒後</option>
@@ -258,15 +419,42 @@ main { padding-block: 4px 60px; display: grid; gap: 18px; }
         </select>
       </div>
       <span class="spacer"></span>
-      <button class="btn" id="btn-export" type="button" hidden data-i18n="export">Markdownで保存</button>
-      <span id="clear-zone"><button class="btn danger" id="btn-clear" type="button" data-i18n="clear">すべて削除</button></span>
+      <button class="btn" id="btn-hist" type="button" aria-pressed="false" data-doc>
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 105.5-5.5A5.5 5.5 0 003.4 5M2.5 2.5V5H5M8 5v3l2 1.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span data-i18n="hist.open">版の履歴</span>
+      </button>
+      <button class="btn" id="btn-export" type="button" hidden data-i18n="export" data-doc>Markdownで保存</button>
+      <span id="clear-zone" data-doc><button class="btn danger" id="btn-clear" type="button" data-i18n="clear">このタブを空にする</button></span>
     </div>
     <div id="notices"></div>
   </header>
 
+  <div class="layout">
+  <aside class="side" id="side" aria-label="タブと見出し" data-i18n-aria="side.btn" data-doc>
+    <div class="side-head"><span data-i18n="side.tabs">タブ</span>
+      <button class="icon" id="tab-add" type="button" aria-label="タブを追加" title="タブを追加" data-i18n-aria="tab.add" data-i18n-title="tab.add">+</button>
+    </div>
+    <ol class="tablist" id="tablist"></ol>
+  </aside>
+  <div class="side-shade" id="side-shade"></div>
+
   <main>
-    <div class="sheets" id="sheets"></div>
-    <div class="help" data-i18n-html="help">
+    <section class="homepage" id="home" aria-labelledby="home-h">
+      <div class="home-bar">
+        <h2 id="home-h" data-i18n="home.h">ドキュメント</h2>
+        <button class="btn primary" id="home-new" type="button"><span aria-hidden="true">+ </span><span data-i18n="home.new">新しいドキュメント</span></button>
+        <input class="home-q" id="home-q" type="search" placeholder="ドキュメントを検索" aria-label="ドキュメントを検索" data-i18n-ph="home.q" data-i18n-aria="home.q">
+      </div>
+      <ul class="doclist" id="home-list"></ul>
+      <details class="home-trash" id="home-trash" hidden>
+        <summary id="home-trash-h"></summary>
+        <p class="home-note" id="home-trash-note"></p>
+        <ul class="doclist" id="home-trash-list"></ul>
+      </details>
+    </section>
+    <div class="preview" id="preview" data-doc></div>
+    <div class="sheets" id="sheets" data-doc></div>
+    <div class="help" data-i18n-html="help" data-doc>
       <h2>書き方</h2>
       <table>
         <tr><td><code># </code><code>## </code><code>### </code></td><td>見出し</td></tr>
@@ -292,6 +480,8 @@ main { padding-block: 4px 60px; display: grid; gap: 18px; }
       <div><span class="legend"><span class="dot" style="background:var(--accent)"></span>翻訳中</span><span class="legend"><span class="dot" style="background:var(--warn)"></span>翻訳待ち・訳が古い</span><span class="legend"><span class="dot" style="background:var(--err)"></span>翻訳失敗</span>3言語並列では原文の行に色が付きます。</div>
     </div>
   </main>
+  <aside class="hist" id="hist" aria-label="版の履歴" data-i18n-aria="hist.open" data-doc></aside>
+  </div>
 </div>
 
 </body>

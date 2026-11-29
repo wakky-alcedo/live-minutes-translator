@@ -1,0 +1,188 @@
+// Documents, tabs, outline, links to headings, version history. Run with test/e2e/run.sh.
+import { chromium } from "playwright";
+import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
+
+const DATA = "/tmp/e2edata-docs";
+rmSync(DATA, { recursive: true, force: true });
+const srv = spawn("node", ["--disable-warning=ExperimentalWarning", "/app/server/main.mjs"], {
+  env: { ...process.env, DEV_NO_AUTH: "1", DATA_DIR: DATA, ENV_FILE: "/nonexistent", DEV_PORT: "8792", VERSION_QUIET_SEC: "1", LLM_PROFILE: process.env.LLM_PROFILE || "" },
+  stdio: ["ignore", "pipe", "inherit"],
+});
+await new Promise(r => srv.stdout.on("data", d => { if (String(d).includes('"listen"')) r(); }));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const ok = (cond, msg) => { console.log((cond ? "PASS " : "FAIL ") + msg); if (!cond) process.exitCode = 1; };
+const URL0 = "http://127.0.0.1:8792/?as=";
+
+const browser = await chromium.launch();
+const A = await (await browser.newContext({ locale: "ja-JP", viewport: { width: 1400, height: 900 } })).newPage();
+const B = await (await browser.newContext({ locale: "ja-JP", viewport: { width: 1400, height: 900 } })).newPage();
+const errs = [];
+for (const p of [A, B]) p.on("pageerror", e => errs.push(String(e)));
+const lines = p => p.$$eval("#sheets .ed .blk", ds => ds.map(d => d.textContent));
+const typeLines = async (p, arr) => { for (const s of arr) { await p.keyboard.type(s); await p.keyboard.press("Enter"); } };
+
+// 1. the top page is the document list
+await A.goto(URL0 + "alice");
+await A.waitForSelector("#home-list .docitem");
+ok(await A.isVisible("#home") && !(await A.isVisible("#sheets")), "the top page is the document list");
+ok((await A.textContent("#home-list")).includes("議事録"), "the first document is listed");
+
+// 2. a new document opens with its title ready to type
+await A.click("#home-new");
+await A.waitForSelector('#sheets .ed[contenteditable="true"]');
+ok(/^#\/[a-z0-9]+\/ja$/.test(new URL(A.url()).hash), "the URL names the tab: " + new URL(A.url()).hash);
+ok(await A.evaluate(() => document.activeElement.id === "doc-title"), "the caret is in the title");
+await A.keyboard.type("第3回 定例");
+await A.keyboard.press("Enter");
+await sleep(300);
+
+// 3. write headings: the outline follows
+await A.click("#sheets .ed");
+await typeLines(A, ["# 議題", "予算について", "## 予算", "来期の予算案", "## 日程", "次回は金曜"]);
+await sleep(400);
+const outline = await A.$$eval("#outline .ol-link", as => as.map(a => a.textContent));
+ok(JSON.stringify(outline) === JSON.stringify(["議題", "予算", "日程"]), "outline lists the headings: " + JSON.stringify(outline));
+ok(await A.$eval("#outline .ol-item.lv2", li => getComputedStyle(li).paddingLeft !== "0px"), "level-2 headings are indented");
+
+// 4. a second tab, with a link back to a heading of the first
+await A.click("#tab-add");
+await sleep(600);
+ok((await A.$$("#tablist .tab")).length === 2, "a second tab");
+const tab1 = await A.$eval("#tablist .tab", li => li.dataset.tab);
+ok((await lines(A)).join("") === "", "the new tab is empty");
+await A.click("#sheets .ed");
+await A.keyboard.type("詳しくは ");
+await A.keyboard.press("Control+Shift+K");
+await A.waitForSelector(".picker .pk-item");
+const picks = await A.$$eval(".picker .pk-item", li => li.map(x => x.textContent));
+ok(picks.length === 3 && picks[1].includes("予算"), "the picker lists the first tab's headings: " + JSON.stringify(picks));
+await A.keyboard.type("日程");
+await A.keyboard.press("Enter");
+await sleep(200);
+const linked = (await lines(A))[0];
+ok(/^詳しくは \[日程\]\(#[a-z0-9]+\)$/.test(linked), "a heading link was inserted: " + linked);
+await A.keyboard.press("Enter");
+await A.keyboard.type("次の行");
+await sleep(600);
+
+// 5. one click on the link jumps to the first tab and the heading
+await A.click("#sheets .il-hlink");
+await sleep(1000);
+ok(new URL(A.url()).hash.startsWith("#/" + tab1), "the click opened the first tab");
+const flashed = await A.$$eval("#sheets .blk.flash", ds => ds.map(d => d.textContent));
+ok(flashed.length && flashed[0].includes("日程"), "the heading is highlighted: " + JSON.stringify(flashed));
+
+// 6. outline click scrolls; the link button inserts at the caret
+await A.click("#sheets .ed .blk:nth-child(2)");                  // "予算について"
+await A.keyboard.press("End");
+await A.keyboard.type(" → ");
+await A.click("#outline .ol-item:nth-child(3) .ol-ins", { force: true });
+await sleep(200);
+ok((await lines(A))[1].startsWith("予算について → [日程](#"), "the outline link button inserts at the caret: " + (await lines(A))[1]);
+await A.keyboard.press("Enter");
+await sleep(500);
+
+// 7. B sees the document, its tabs and only the open tab's lines
+await B.goto(URL0 + "bob");
+await B.waitForSelector("#home-list .docitem");
+const titles = await B.$$eval("#home-list .docitem-title", s => s.map(x => x.textContent));
+ok(titles[0] === "第3回 定例", "B lists the new document first: " + JSON.stringify(titles));
+await B.click("#home-list .doc-link");
+await B.waitForSelector('#sheets .ed[contenteditable="true"]');
+await sleep(500);
+ok((await B.$$("#tablist .tab")).length === 2, "B sees both tabs");
+ok((await B.inputValue("#doc-title")) === "第3回 定例", "B sees the title");
+
+// 8. rename a tab (double click), B follows
+await A.dblclick("#tablist .tab:nth-child(2) .tab-name");
+await A.keyboard.press("Control+A");
+await A.keyboard.type("メモ");
+await A.keyboard.press("Enter");
+await sleep(500);
+ok((await B.textContent("#tablist .tab:nth-child(2) .tab-name")) === "メモ", "B sees the renamed tab");
+await A.click("#tablist .tab:nth-child(1) .tab-name");            // (the double click also opened that tab)
+await A.waitForSelector('#sheets .ed[contenteditable="true"]');
+
+// 9. history: wait for an automatic version, change something, restore
+await sleep(1800);
+await A.click("#btn-hist");
+await A.waitForSelector("#hist .vitem");
+const nv = (await A.$$("#hist .vitem")).length;
+ok(nv >= 1, "the history lists versions: " + nv);
+await A.click("#sheets .ed .blk:first-child", { force: true }).catch(() => {});
+await A.click("#btn-hist");                                       // close, edit, open again
+await A.click("#sheets .ed .blk:first-child");
+await A.keyboard.press("End");
+await A.keyboard.type("（変更）");
+await A.keyboard.press("Enter");
+await sleep(2500);
+await A.click("#btn-hist");
+await A.waitForSelector("#hist .vitem");
+const vitems = await A.$$("#hist .vitem");
+await vitems[vitems.length > 1 ? 1 : 0].click();                   // the version before the change
+await A.waitForSelector("#preview .ed.ro .blk");
+const pv = await A.$$eval("#preview .ed.ro .blk", ds => ds.map(d => d.textContent));
+ok(pv[0] === "議題" || pv[0] === "# 議題", "the preview shows the old text: " + JSON.stringify(pv.slice(0, 2)));
+ok(await A.$eval("#preview .ed.ro", e => e.contentEditable !== "true"), "the preview cannot be edited");
+ok((await A.$$("#preview .pv-tabs .chip")).length === 2, "the preview lets you pick the tab");
+await A.click("#preview .btn.primary");
+ok(await A.isVisible("#preview .pv-note"), "restore asks first");
+await A.click("#preview .btn.primary");
+await sleep(800);
+ok(!(await A.isVisible("#preview")), "history closes after the restore");
+ok(!(await lines(A))[0].includes("（変更）"), "A is back to the old text: " + (await lines(A))[0]);
+ok(!(await lines(B)).some(s => s.includes("（変更）")), "B follows the restore");
+
+// 10. name the current version
+await A.click("#btn-hist");
+await A.waitForSelector("#hist .hist-save .btn");
+await A.click("#hist .hist-save .btn");
+await A.keyboard.type("確定版");
+await A.keyboard.press("Enter");
+await sleep(600);
+ok((await A.textContent("#hist .vlist")).includes("確定版"), "a named version is listed");
+await A.click("#btn-hist");
+
+// 11. delete a tab: B, looking at it, moves to the first tab
+await B.click("#tablist .tab:nth-child(2) .tab-name");
+await sleep(600);
+await A.click("#tablist .tab:nth-child(2) .tab-more");
+await A.click(".menu .menu-item.danger");
+await A.click(".menu .menu-item.danger");                           // second click confirms
+await sleep(800);
+ok((await A.$$("#tablist .tab")).length === 1, "the tab is gone");
+ok(new URL(B.url()).hash.startsWith("#/" + tab1), "B was moved to the remaining tab");
+
+// 12. trash: B goes back to the list; restore from the trash
+await A.click(".home-link");
+await A.waitForSelector("#home-list .docitem");
+await A.click("#home-list .docitem:first-child .doc-more");
+await A.click(".menu .menu-item.danger");
+await A.click(".menu .menu-item.danger");
+await sleep(800);
+ok(await B.isVisible("#home"), "B is sent back to the document list");
+ok(await A.isVisible("#home-trash"), "the trash is shown");
+await A.click("#home-trash summary");
+await A.click("#home-trash-list .btn:not(.danger)");
+await sleep(600);
+ok((await A.$$eval("#home-list .docitem-title", s => s.map(x => x.textContent))).includes("第3回 定例"), "restored from the trash");
+
+// 13. sidebar toggle is remembered
+await A.click("#home-list .doc-link");
+await A.waitForSelector("#side");
+await A.click("#btn-side");
+ok(!(await A.isVisible("#side")), "the sidebar hides");
+await A.reload();
+await A.waitForSelector('#sheets .ed[contenteditable="true"]');
+ok(!(await A.isVisible("#side")), "and stays hidden after a reload");
+await A.click("#btn-side");
+
+// 14. old links (#ja) still open the last tab
+await A.goto(URL0 + "alice#all");
+await A.waitForSelector('#sheets .ed[contenteditable="true"]');
+ok(/^#\/[a-z0-9]+\/all$/.test(new URL(A.url()).hash), "an old #all link opens a tab: " + new URL(A.url()).hash);
+
+ok(!errs.length, "no page errors " + errs.join(" | "));
+await browser.close();
+srv.kill("SIGTERM");

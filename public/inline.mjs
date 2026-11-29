@@ -74,3 +74,11 @@ export function linkUrlAt(text, off) {
   }
   return null;
 }
+
+/* a link to a heading of this document: [text](#<line id>). The id is the heading line's, the same
+   in every language and kept when the line is edited or translated. */
+const HEADING_LINK_RE = /^#([a-z0-9]{6,40})$/;
+export const headingTarget = url => { const m = HEADING_LINK_RE.exec(url || ""); return m ? m[1] : null; };
+export const headingLink = (label, id) => `[${String(label).replace(/[\[\]\n]/g, "").trim() || "#"}](#${id})`;
+/* plain text of a body: markers dropped, only what is shown */
+export const plainInline = body => parseInline(body).map(t => t.type === "text" ? t.text : t.inner).join("");

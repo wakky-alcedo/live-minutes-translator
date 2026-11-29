@@ -1,11 +1,12 @@
 import { LANGS, ALL, parse, continuation, norm, textOf, verOf, lineOf, needsTranslation, imageOf, imageBody } from "./line.mjs";
 import { zip } from "./zip.mjs";
 import { connect } from "./sync.mjs";
-import { parseInline, toggleWrap, insertLink, linkUrlAt } from "./inline.mjs";
+import { parseInline, toggleWrap, insertLink, linkUrlAt, headingTarget, headingLink, plainInline } from "./inline.mjs";
 import { t, uiLang, setUiLang, applyStatic } from "./i18n.mjs";
+import { h } from "./dom.mjs";
 
 let sync = null;
-let blocks = [];               // [{id, d}] sorted by order
+let blocks = [];               // [{id, d}] of the open tab, sorted by order
 let blocksById = new Map();
 let loaded = false, composing = false;
 let status = new Map();        // id -> {busy: ver|null, fail: {ver, msg}|null}, from the server
@@ -13,21 +14,77 @@ let limits = { maxLineChars: 500, maxImageBytes: 5 * 1024 * 1024 };
 let builtFor = "";
 let idleTimer = 0;
 
+/* documents and tabs */
+let docs = [];                 // live documents with their tabs, from the server
+let mode = "home";             // "home" (the document list) | "doc"
+let curTab = null, curDoc = null;   // what the server last sent a snapshot of
+let wantTab = null;            // what this page asked for ("" = whatever the server picks)
+let pendingJump = null;        // a heading to scroll to once its tab has loaded
+let focusTitle = false;        // a new document: put the caret in its title
+
 /* ---------- settings (per viewer) ---------- */
-const settings = { idle: 5000 };
+const settings = { idle: 5000, view: "ja", side: true };
 try { Object.assign(settings, JSON.parse(localStorage.getItem("sangengo:settings") || "{}")); } catch {}
 const $idle = document.getElementById("opt-idle");
 $idle.value = String(settings.idle);
 function saveSettings() { try { localStorage.setItem("sangengo:settings", JSON.stringify(settings)); } catch {} }
 $idle.onchange = () => { settings.idle = Number($idle.value); saveSettings(); };
 
-/* ---------- view routing ---------- */
-function currentView() {
-  const h = location.hash.slice(1);
-  return ["ja", "en", "zh", "all"].includes(h) ? h : "ja";
+const LAST_KEY = "sangengo:last";      // {tab, byDoc: {doc: tab}}: where each document was left
+let last = { tab: null, byDoc: {} };
+try { Object.assign(last, JSON.parse(localStorage.getItem(LAST_KEY) || "{}")); } catch {}
+function remember(doc, tab) { last.tab = tab; last.byDoc[doc] = tab; try { localStorage.setItem(LAST_KEY, JSON.stringify(last)); } catch {} }
+
+/* ---------- routing ----------
+   #/            the document list (also with no hash)
+   #/<tab>/<view> a tab of a document, in one language or all three
+   #ja #en #zh #all  (links from before documents) the last tab this browser had open        */
+const VIEWS = ["ja", "en", "zh", "all"];
+function route() {
+  const s = location.hash.slice(1);
+  if (VIEWS.includes(s)) return { home: false, tab: last.tab || "", view: s };
+  const m = s.match(/^\/([a-z0-9]{6,40})(?:\/(ja|en|zh|all))?$/);
+  if (m) return { home: false, tab: m[1], view: m[2] || settings.view };
+  return { home: true, tab: null, view: settings.view };
 }
+function currentView() { return route().view; }
 function columns() { const v = currentView(); return v === "all" ? ALL : [v]; }
-window.addEventListener("hashchange", () => render());
+const tabHref = (tab, view = currentView()) => `#/${tab}/${view}`;
+function goTab(tab) { if (location.hash !== tabHref(tab)) location.hash = tabHref(tab); }
+function goHome() { if (location.hash !== "#/") location.hash = "#/"; }
+
+function resetTab() {
+  loaded = false; blocks = []; blocksById = new Map(); status = new Map(); builtFor = "";
+}
+/* commit whatever is being typed before the lines on screen are replaced */
+function leaveEditors() { for (const ed of editors()) setActive(ed, null); }
+
+function applyRoute() {
+  const r = route();
+  if (VIEWS.includes(location.hash.slice(1)) && r.tab) history.replaceState(null, "", tabHref(r.tab, r.view));
+  if (VIEWS.includes(r.view) && r.view !== settings.view) { settings.view = r.view; saveSettings(); }
+  if (r.home) {
+    if (mode !== "home") {
+      leaveEditors();
+      mode = "home"; wantTab = null; curTab = curDoc = null;
+      closeHistory(false);
+      resetTab();
+      sync?.open("home");
+      loadTrash();
+    }
+  } else {
+    if (mode !== "doc" || (r.tab && r.tab !== wantTab && r.tab !== curTab) || (!r.tab && !wantTab && !curTab)) {
+      leaveEditors();
+      const sameDoc = r.tab && docs.some(d => d.id === curDoc && d.tabs.some(x => x.id === r.tab));
+      if (!sameDoc) closeHistory(false);
+      mode = "doc"; wantTab = r.tab;
+      resetTab();
+      sync?.open(r.tab || "");
+    }
+  }
+  renderAll();
+}
+window.addEventListener("hashchange", applyRoute);
 window.addEventListener("resize", () => syncHeights());
 
 /* ---------- notices ---------- */
@@ -46,10 +103,11 @@ function notice(key, text, kind = "", action = null) {
   }));
 }
 const noticeAction = (key, text, kind, label, fn) => notice(key, text, kind, { label, fn });
+const flashNotice = (key, text, kind = "", ms = 6000) => { notice(key, text, kind); setTimeout(() => notice(key, null), ms); };
 
 /* ---------- helpers ---------- */
 const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-const editors = () => [...document.querySelectorAll(".ed")];
+const editors = () => [...document.querySelectorAll("#sheets .ed")];
 const dirty = div => norm(div.textContent) !== (div._base ?? "");
 
 /* ---------- blocks (one div per line) ---------- */
@@ -83,7 +141,9 @@ function inlineNodes(body) {
     if (tok.type === "text") return document.createTextNode(tok.text);
     const el = document.createElement(INLINE_TAG[tok.type]);
     el.className = "il il-" + tok.type;
-    if (tok.type === "link") el.title = t("link.open");
+    const target = tok.type === "link" ? headingTarget(tok.close.slice(2, -1)) : null;
+    if (target) { el.classList.add("il-hlink"); el.dataset.target = target; el.title = t("hlink.open"); }
+    else if (tok.type === "link") el.title = t("link.open");
     const mark = t => { const m = document.createElement("span"); m.className = "im"; m.textContent = t; return m; };
     el.append(mark(tok.open), document.createTextNode(tok.inner), mark(tok.close));
     return el;
@@ -193,7 +253,10 @@ function onLinkClick(ed, e) {
   if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return;
   const c = caretInfo(ed);
   if (!c) return;
-  const url = safeUrl(linkUrlAt(norm(c.div.textContent), c.off) || "");
+  const raw = linkUrlAt(norm(c.div.textContent), c.off) || "";
+  const target = headingTarget(raw);
+  if (target) { e.preventDefault(); jumpTo(target); return; }
+  const url = safeUrl(raw);
   if (!url) return;
   e.preventDefault();
   window.open(url, "_blank", "noopener,noreferrer");
@@ -237,6 +300,7 @@ function makeEditor(lang) {
   ed.className = "ed";
   ed.lang = LANGS[lang].tag;
   ed.dataset.lang = lang;
+  ed.dataset.tab = curTab || "";
   ed.spellcheck = false;
   ed.setAttribute("role", "textbox");
   ed.setAttribute("aria-multiline", "true");
@@ -264,11 +328,20 @@ function makeEditor(lang) {
   ed.addEventListener("compositionstart", () => { composing = true; clearTimeout(idleTimer); });
   ed.addEventListener("compositionend", () => { composing = false; changed(ed); });
   ed.addEventListener("keydown", e => {
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && !e.isComposing && e.key.toLowerCase() === "k") { e.preventDefault(); openPicker(ed); return; }
     if (onFormatKey(ed, e)) return;
     if (e.key === "Tab" && !e.isComposing) onTab(ed, e);
   });
   ed.addEventListener("click", e => onLinkClick(ed, e));
-  ed.addEventListener("mousedown", e => {               // a click on an image puts the caret on its line
+  ed.addEventListener("mousedown", e => {
+    // one click on a heading link (on a line not being edited) jumps to the heading
+    const hl = e.target.closest && e.target.closest(".il-hlink");
+    if (hl && e.button === 0 && !e.shiftKey && !hl.closest(".blk.active") && ed.contains(hl)) {
+      e.preventDefault();
+      jumpTo(hl.dataset.target);
+      return;
+    }
+    // a click on an image puts the caret on its line
     const im = e.target.closest && e.target.closest("img.pimg");
     if (!im || e.button !== 0 || !ed.contains(im)) return;
     e.preventDefault();
@@ -478,6 +551,7 @@ function changed(ed) {
     idleTimer = setTimeout(() => { if (!composing && ed._active === a && a.isConnected && dirty(a)) commit(ed, a); }, settings.idle);
   }
   syncHeights();
+  outlineSoon();
 }
 
 /* ---------- commit one line ---------- */
@@ -496,7 +570,7 @@ function orderFor(div) {
 }
 
 function commit(ed, div) {
-  if (!sync) return;
+  if (!sync || !ed.dataset.tab) return;
   const lang = ed.dataset.lang;
   const text = norm(div.textContent);
   if (text === (div._base ?? "")) return;
@@ -508,15 +582,19 @@ function commit(ed, div) {
     return;
   }
   // the server decides whether this is a marker-only change (no retranslation) or a new version
-  sync.commit(id, lang, text, known ? undefined : orderFor(div));
+  sync.commit(id, lang, text, known ? undefined : orderFor(div), ed.dataset.tab);
   renderSummary();
 }
 
 const ERRORS = { quota_exceeded: "quota", line_too_long: "long", rate_limited: "rate", queue_full: "rate" };
 function onServerError(code) {
+  if (code === "gone") return;              // an edit for a tab that no longer exists: nothing to do
   const key = ERRORS[code] || "write", text = t("err." + (ERRORS[code] ? code : "write"));
-  notice(key, text, "err");
-  setTimeout(() => notice(key, null), 8000);
+  flashNotice(key, text, "err", 8000);
+}
+function callFailed(r) {
+  if (r.code === "offline") flashNotice("call", t("err.offline"), "err");
+  else flashNotice("call", t("err." + r.code) !== "err." + r.code ? t("err." + r.code) : t("err.call"), "err");
 }
 
 async function retryAll() {
@@ -561,27 +639,17 @@ function refreshStatus() {
   renderSummary();
 }
 
-/* ---------- render ---------- */
+/* ---------- render the open tab ---------- */
+function sheetHead(l) {
+  return h("div", { class: "sheet-head" }, h("span", { class: "dot " + l }), h("b", { text: LANGS[l].label }));
+}
 function buildSheets() {
   const cols = columns();
   for (const ed of editors()) setActive(ed, null);       // commits whatever was being edited
   const box = document.getElementById("sheets");
   box.className = "sheets" + (cols.length > 1 ? " multi" : " single");
   box.style.setProperty("--cols", cols.length);
-  box.replaceChildren(...cols.map(l => {
-    const sheet = document.createElement("section");
-    sheet.className = "sheet";
-    const head = document.createElement("div");
-    head.className = "sheet-head";
-    head.innerHTML = `<span class="dot ${l}"></span>`;
-    const name = document.createElement("b"); name.textContent = LANGS[l].label;
-    head.append(name);
-    const page = document.createElement("div");
-    page.className = "page";
-    page.append(makeEditor(l));
-    sheet.append(head, page);
-    return sheet;
-  }));
+  box.replaceChildren(...cols.map(l => h("section", { class: "sheet" }, sheetHead(l), h("div", { class: "page" }, makeEditor(l)))));
 }
 
 function renderEditor(ed) {
@@ -634,36 +702,45 @@ function renderEditor(ed) {
 }
 
 function render() {
-  const key = columns().join(",");
+  const key = (curTab || "") + ":" + columns().join(",");
+  const view = currentView();
   document.querySelectorAll("#tabs a").forEach(a => {
-    if (a.dataset.view === currentView()) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    a.href = curTab ? tabHref(curTab, a.dataset.view) : "#" + a.dataset.view;
+    if (a.dataset.view === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
+  if (mode !== "doc") return;
   if (builtFor !== key) { builtFor = key; buildSheets(); }
   for (const ed of editors()) renderEditor(ed);
   renderSummary();
   syncHeights();
+  renderOutline();
+  if (hist.open && previewKey() !== hist.shown) renderPreview();
 }
+const previewKey = () => [hist.v?.id, hist.vtab, columns().join(","), uiLang()].join(":");
 
 /* in the 3-language view, the same line starts at the same height on every sheet */
-function syncHeights() {
-  const eds = editors();
+function syncRows(eds) {
   const all = eds.flatMap(ed => [...ed.children]);
   all.forEach(d => { d.style.minHeight = ""; });
   if (eds.length < 2 || matchMedia("(max-width: 720px)").matches) return;
   const groups = new Map();
   for (const d of all) {
-    if (!blocksById.has(d.dataset.id)) continue;
+    if (!d.dataset.id) continue;
     if (!groups.has(d.dataset.id)) groups.set(d.dataset.id, []);
     groups.get(d.dataset.id).push(d);
   }
   const heights = [];
   for (const g of groups.values()) if (g.length > 1) heights.push([g, Math.max(...g.map(d => d.getBoundingClientRect().height))]);
-  for (const [g, h] of heights) g.forEach(d => { d.style.minHeight = h + "px"; });
+  for (const [g, hh] of heights) g.forEach(d => { d.style.minHeight = hh + "px"; });
+}
+function syncHeights() {
+  syncRows(editors());
+  if (hist.open) syncRows([...document.querySelectorAll("#preview .ed")]);
 }
 
 function renderSummary() {
   const box = document.getElementById("summary");
-  if (!loaded) return;
+  if (!loaded || mode !== "doc") { if (mode === "home" && sync?.state() === "open") box.replaceChildren(); return; }
   const waiting = blocks.filter(b => needsTranslation(b.d)).length;
   const busy = [...status.values()].filter(s => s.busy).length;
   box.replaceChildren();
@@ -681,9 +758,486 @@ function renderSummary() {
   if (unsent) span(t("sum.unsent", unsent), "pending");
 }
 
+/* ---------- jumping to a heading ---------- */
+const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+function divsOf(id) { return editors().map(ed => [...ed.children].find(d => d.dataset.id === id)).filter(Boolean); }
+async function jumpTo(id) {
+  const divs = divsOf(id);
+  if (divs.length) {
+    divs[0].scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" });
+    for (const d of divs) { d.classList.remove("flash"); void d.offsetWidth; d.classList.add("flash"); }
+    closeSideMobile();
+    return;
+  }
+  const r = sync ? await sync.call("locate", { id }) : { ok: false };
+  if (!r.ok || r.data.doc !== curDoc) { flashNotice("jump", t("hlink.missing"), "warn"); return; }
+  pendingJump = id;
+  goTab(r.data.tab);
+}
+
+/* ---------- inserting a link to a heading ---------- */
+/* where the caret is (or what is selected) in an editor: {lang, id, a, b} */
+function caretSpot(ed) {
+  const c = selectionInfo(ed);
+  return c ? { lang: ed.dataset.lang, id: c.div.dataset.id, a: c.a, b: c.b } : null;
+}
+let lastSpot = null;
+document.addEventListener("selectionchange", () => {
+  const n = getSelection().anchorNode;
+  const ed = n && editors().find(e => e.contains(n));
+  if (ed) lastSpot = caretSpot(ed) || lastSpot;
+});
+function insertHeadingLink(target, label, at = null) {
+  if (!at) {                                // the caret as it is now (the button keeps it), else where it was last
+    const n = getSelection().anchorNode;
+    const live = n && editors().find(e => e.contains(n));
+    at = (live && caretSpot(live)) || lastSpot;
+  }
+  const ed = at && editors().find(e => e.dataset.lang === at.lang);
+  const div = ed && [...ed.children].find(d => d.dataset.id === at.id);
+  if (!div || ed.contentEditable !== "true") { flashNotice("hlink", t("hlink.noCaret"), "warn"); return; }
+  const text = norm(div.textContent);
+  const pre = parse(text).pre.length;
+  const a = Math.min(text.length, Math.max(pre, at.a)), b = Math.min(text.length, Math.max(a, at.b));
+  const ins = headingLink(text.slice(a, b) || label || t("outline.untitled"), target);
+  ed.focus({ preventScroll: true });
+  renderBlock(div, text.slice(0, a) + ins + text.slice(b));
+  placeCaret(div, a + ins.length);
+  changed(ed);
+}
+const headingText = (pre, body) => plainInline(body).trim();
+
+/* Ctrl+Shift+K: pick a heading from any tab of this document */
+let picker = null;
+async function openPicker(ed) {
+  closePicker();
+  const at = caretSpot(ed);
+  if (!at) return;
+  const r = await sync.call("headings", { doc: curDoc });
+  if (!r.ok) { callFailed(r); return; }
+  const lang = at.lang;
+  const tabTitle = id => docOf(curDoc)?.tabs.find(x => x.id === id)?.title || "";
+  // the open tab from the screen (it may have headings not saved yet), the others from the server
+  const here = [...ed.children].map(d => ({ id: d.dataset.id, p: parse(norm(d.textContent)) }))
+    .filter(x => x.p.kind.startsWith("h") && blocksById.has(x.id))
+    .map(x => ({ tab: curTab, id: x.id, lvl: x.p.mark.trim().length, text: headingText(x.p.pre, x.p.body) }));
+  const others = r.data.filter(x => x.tab !== curTab)
+    .map(x => ({ tab: x.tab, id: x.id, lvl: x.pre.trim().length, text: headingText(x.pre, x.t[lang] || x.t.ja || x.t.en || x.t.zh || "") }));
+  const order = new Map((docOf(curDoc)?.tabs || []).map((x, i) => [x.id, i]));
+  const all = [...here, ...others].sort((p, q) => (order.get(p.tab) ?? 0) - (order.get(q.tab) ?? 0));
+  let sel = 0, shown = all;
+  const input = h("input", { class: "pk-q", type: "search", placeholder: t("pick.ph"), "aria-label": t("pick.ph") });
+  const list = h("ul", { class: "pk-list", role: "listbox" });
+  const choose = x => { closePicker(); insertHeadingLink(x.id, x.text, at); };
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    shown = all.filter(x => !q || x.text.toLowerCase().includes(q) || tabTitle(x.tab).toLowerCase().includes(q));
+    sel = Math.min(sel, Math.max(0, shown.length - 1));
+    list.replaceChildren(...(shown.length ? shown.map((x, i) => h("li", {
+      class: "pk-item lv" + Math.min(3, x.lvl), role: "option", "aria-selected": String(i === sel),
+      onmousedown: e => { e.preventDefault(); choose(x); },
+    }, h("span", { class: "pk-t", text: x.text || t("outline.untitled") }), x.tab !== curTab ? h("span", { class: "pk-tab", text: tabTitle(x.tab) }) : null))
+      : [h("li", { class: "pk-none", text: t("pick.none") })]));
+    list.children[sel]?.scrollIntoView?.({ block: "nearest" });
+  };
+  input.addEventListener("input", () => { sel = 0; draw(); });
+  input.addEventListener("keydown", e => {
+    if (e.isComposing) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(shown.length - 1, sel + 1); draw(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); draw(); }
+    else if (e.key === "Enter") { e.preventDefault(); if (shown[sel]) choose(shown[sel]); }
+    else if (e.key === "Escape") { e.preventDefault(); closePicker(); ed.focus(); const d = [...ed.children].find(x => x.dataset.id === at.id); if (d) placeSelection(d, at.a, at.b); }
+  });
+  picker = h("div", { class: "picker", role: "dialog", "aria-label": t("pick.title") }, h("div", { class: "pk-h", text: t("pick.title") }), input, list);
+  document.body.append(picker);
+  const rect = getSelection().rangeCount ? getSelection().getRangeAt(0).getBoundingClientRect() : ed.getBoundingClientRect();
+  const top = Math.min(rect.bottom + 6, innerHeight - 320), left = Math.min(Math.max(8, rect.left), innerWidth - 340);
+  picker.style.top = Math.max(8, top) + "px"; picker.style.left = left + "px";
+  draw();
+  input.focus();
+  setTimeout(() => document.addEventListener("mousedown", outsidePicker), 0);
+}
+function outsidePicker(e) { if (picker && !picker.contains(e.target)) closePicker(); }
+function closePicker() { if (picker) { picker.remove(); picker = null; document.removeEventListener("mousedown", outsidePicker); } }
+
+/* ---------- sidebar: the document's tabs, and the outline of the open one ---------- */
+const docOf = id => docs.find(d => d.id === id) || null;
+const $side = document.getElementById("side");
+const isNarrow = () => matchMedia("(max-width: 900px)").matches;
+function applySide() { document.body.classList.toggle("side-off", !settings.side); }
+document.getElementById("btn-side").onclick = () => {
+  if (isNarrow()) document.body.classList.toggle("side-m");
+  else { settings.side = !settings.side; saveSettings(); applySide(); syncHeights(); }
+};
+document.getElementById("side-shade").onclick = closeSideMobile;
+function closeSideMobile() { document.body.classList.remove("side-m"); }
+
+function renderTabs() {
+  const d = docOf(curDoc);
+  const list = document.getElementById("tablist");
+  if (!d) { list.replaceChildren(); return; }
+  if (list.querySelector(".tab-rename")) return;          // someone is renaming: keep the input
+  list.replaceChildren(...d.tabs.map((x, i) => {
+    const cur = x.id === curTab;
+    const name = h("a", { class: "tab-name", href: tabHref(x.id), text: x.title, "aria-current": cur ? "page" : null,
+      ondblclick: e => { e.preventDefault(); renameTab(x, name); }, onclick: () => closeSideMobile() });
+    const more = h("button", { class: "icon tab-more", type: "button", "aria-label": t("tab.menu", x.title), title: t("tab.menu", x.title), text: "⋯",
+      onclick: e => { e.stopPropagation(); tabMenu(more, x, i, d.tabs.length, name); } });
+    return h("li", { class: "tab" + (cur ? " current" : ""), dataset: { tab: x.id } },
+      h("div", { class: "tab-row" }, tabIcon(), name, more),
+      cur ? h("ol", { class: "outline", id: "outline", "aria-label": t("outline.aria") }) : null);
+  }));
+  renderOutline();
+}
+document.getElementById("tab-add").onclick = async () => {
+  const d = docOf(curDoc);
+  if (!d) return;
+  const r = await sync.call("tabNew", { doc: d.id, title: t("tab.default", d.tabs.length + 1) });
+  if (!r.ok) return callFailed(r);
+  goTab(r.data.tab);
+};
+function renameTab(x, nameEl) {
+  const input = h("input", { class: "tab-rename", value: x.title, "aria-label": t("tab.rename"), maxLength: 100 });
+  let done = false;
+  const finish = async ok => {
+    if (done) return; done = true;
+    const v = input.value.trim();
+    input.replaceWith(nameEl);
+    if (ok && v && v !== x.title) { nameEl.textContent = v; const r = await sync.call("tabRename", { tab: x.id, title: v }); if (!r.ok) callFailed(r); }
+    renderTabs();
+  };
+  input.addEventListener("keydown", e => { if (e.isComposing) return; if (e.key === "Enter") { e.preventDefault(); finish(true); } if (e.key === "Escape") finish(false); });
+  input.addEventListener("blur", () => finish(true));
+  nameEl.replaceWith(input);
+  input.focus(); input.select();
+}
+
+/* a small pop-up menu under a button. item: {label, fn, danger, confirm} (confirm: asks again first) */
+let openMenu = null;
+function menu(anchor, items) {
+  closeMenu();
+  const box = h("div", { class: "menu", role: "menu" }, items.filter(Boolean).map(it => {
+    const b = h("button", { type: "button", role: "menuitem", class: "menu-item" + (it.danger ? " danger" : ""), text: it.label, disabled: !!it.disabled });
+    b.onclick = e => {
+      e.stopPropagation();
+      if (it.confirm && !b.dataset.armed) { b.dataset.armed = "1"; b.textContent = it.confirm; b.classList.add("armed"); return; }
+      closeMenu(); it.fn();
+    };
+    return b;
+  }));
+  document.body.append(box);
+  const r = anchor.getBoundingClientRect();
+  box.style.top = (r.bottom + 4) + "px";
+  box.style.left = Math.min(r.left, innerWidth - box.offsetWidth - 8) + "px";
+  openMenu = box;
+  box.querySelector("button:not([disabled])")?.focus();
+  setTimeout(() => document.addEventListener("mousedown", outsideMenu), 0);
+}
+function outsideMenu(e) { if (openMenu && !openMenu.contains(e.target)) closeMenu(); }
+function closeMenu() { if (openMenu) { openMenu.remove(); openMenu = null; document.removeEventListener("mousedown", outsideMenu); } }
+document.addEventListener("keydown", e => { if (e.key === "Escape") { closeMenu(); closePicker(); closeSideMobile(); } });
+
+function tabMenu(anchor, x, i, n, nameEl) {
+  const move = async to => { const r = await sync.call("tabMove", { tab: x.id, to }); if (!r.ok) callFailed(r); };
+  menu(anchor, [
+    { label: t("tab.rename"), fn: () => renameTab(x, nameEl) },
+    { label: t("tab.up"), fn: () => move(i - 1), disabled: i === 0 },
+    { label: t("tab.down"), fn: () => move(i + 1), disabled: i === n - 1 },
+    { label: t("tab.delete"), danger: true, disabled: n <= 1, confirm: t("tab.deleteAsk"), fn: async () => {
+      const r = await sync.call("tabDelete", { tab: x.id });
+      if (!r.ok) callFailed(r); else flashNotice("tabdel", t("tab.deleted", x.title));
+    } },
+  ]);
+}
+
+/* outline: the headings of the open tab, read from the first sheet on screen (so it follows typing) */
+let outlineQueued = false;
+function outlineSoon() { if (!outlineQueued) { outlineQueued = true; requestAnimationFrame(() => { outlineQueued = false; renderOutline(); }); } }
+function renderOutline() {
+  const box = document.getElementById("outline");
+  if (!box) return;
+  const ed = editors()[0];
+  const items = ed ? [...ed.children].map(d => ({ d, p: parse(norm(d.textContent)) })).filter(x => x.p.kind.startsWith("h")) : [];
+  // rebuilt only when it changed, so a click on it is never lost to a rebuild while typing
+  const sig = JSON.stringify([curTab, loaded, uiLang(), currentView(), items.map(({ d, p }) => [d.dataset.id, p.pre, p.body, blocksById.has(d.dataset.id)])]);
+  if (box._sig === sig) { markOutline(); return; }
+  box._sig = sig;
+  if (!items.length) { box.replaceChildren(h("li", { class: "ol-empty", text: loaded ? t("outline.empty") : "" })); return; }
+  box.replaceChildren(...items.map(({ d, p }) => {
+    const id = d.dataset.id, text = headingText(p.pre, p.body);
+    const lvl = Math.min(4, p.mark.trim().length);
+    const saved = blocksById.has(id);
+    return h("li", { class: "ol-item lv" + lvl, dataset: { id } },
+      h("a", { href: tabHref(curTab), class: "ol-link" + (text ? "" : " empty"), text: text || t("outline.untitled"),
+        onclick: e => { e.preventDefault(); jumpTo(id); } }),
+      saved ? h("button", { type: "button", class: "icon ol-ins", title: t("outline.insert"), "aria-label": t("outline.insert") + ": " + (text || ""),
+        onmousedown: e => e.preventDefault(),            // keep the caret where it is in the text
+        onclick: () => insertHeadingLink(id, text) }, linkIcon()) : null);
+  }));
+  markOutline();
+}
+function tabIcon() {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 16 16"); s.setAttribute("width", "14"); s.setAttribute("height", "14"); s.setAttribute("aria-hidden", "true"); s.setAttribute("class", "tab-ico");
+  s.innerHTML = '<path d="M4 2.5h5l3 3v8H4z M9 2.5v3h3 M6 8.5h4M6 11h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>';
+  return s;
+}
+function linkIcon() {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 16 16"); s.setAttribute("width", "14"); s.setAttribute("height", "14"); s.setAttribute("aria-hidden", "true");
+  s.innerHTML = '<path d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 014.5 9l1-1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>';
+  return s;
+}
+/* the heading of the part on screen is marked in the outline */
+function markOutline() {
+  const box = document.getElementById("outline");
+  if (!box) return;
+  const top = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--head-h")) || 0) + 24;
+  let cur = null;
+  const ed = editors()[0];
+  const byId = new Map(ed ? [...ed.children].map(d => [d.dataset.id, d]) : []);
+  for (const li of box.querySelectorAll(".ol-item")) {
+    const d = byId.get(li.dataset.id);
+    if (d && d.getBoundingClientRect().top <= top) cur = li;
+  }
+  if (!cur) cur = box.querySelector(".ol-item");
+  for (const li of box.querySelectorAll(".ol-item")) li.classList.toggle("here", li === cur);
+}
+let scrollQueued = false;
+window.addEventListener("scroll", () => { if (!scrollQueued) { scrollQueued = true; requestAnimationFrame(() => { scrollQueued = false; markOutline(); }); } }, { passive: true });
+
+/* ---------- document title ---------- */
+const $title = document.getElementById("doc-title");
+function renderTitle() {
+  const d = docOf(curDoc);
+  if (document.activeElement !== $title) $title.value = d ? d.title : "";
+  document.title = mode === "doc" && d ? `${d.title} – ${t("title")}` : t("title");
+}
+$title.addEventListener("keydown", e => {
+  if (e.isComposing) return;
+  if (e.key === "Enter") { e.preventDefault(); $title.blur(); }
+  if (e.key === "Escape") { $title.value = docOf(curDoc)?.title || ""; $title.blur(); }
+});
+$title.addEventListener("change", async () => {
+  const v = $title.value.trim();
+  const d = docOf(curDoc);
+  if (!d) return;
+  if (!v) { $title.value = d.title; return; }
+  if (v === d.title) return;
+  const r = await sync.call("docRename", { doc: d.id, title: v });
+  if (!r.ok) { callFailed(r); $title.value = d.title; }
+});
+
+/* ---------- home: the document list ---------- */
+let trash = [], trashDays = 30;
+const fmtDate = ms => {
+  const d = new Date(ms), now = new Date();
+  const tag = { ja: "ja-JP", en: "en-US", zh: "zh-CN" }[uiLang()];
+  const same = d.toDateString() === now.toDateString();
+  return new Intl.DateTimeFormat(tag, same ? { hour: "2-digit", minute: "2-digit" }
+    : { year: d.getFullYear() === now.getFullYear() ? undefined : "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
+};
+async function loadTrash() {
+  if (!sync || sync.state() !== "open") return;
+  const r = await sync.call("docs");
+  if (r.ok) { trash = r.data.trash; trashDays = r.data.trashDays || 30; if (mode === "home") renderHome(); }
+}
+const $q = document.getElementById("home-q");
+$q.addEventListener("input", () => renderHome());
+document.getElementById("home-new").onclick = newDoc;
+async function newDoc() {
+  const r = await sync.call("docNew", { title: t("doc.untitled"), tabTitle: t("tab.default", 1) });
+  if (!r.ok) return callFailed(r);
+  focusTitle = true;
+  goTab(r.data.tab);
+}
+function renderHome() {
+  if (mode !== "home") return;
+  const q = $q.value.trim().toLowerCase();
+  const shown = docs.filter(d => !q || d.title.toLowerCase().includes(q) || d.tabs.some(x => x.title.toLowerCase().includes(q)));
+  const list = document.getElementById("home-list");
+  list.replaceChildren(...(shown.length ? shown.map(d => {
+    const tab = d.tabs.find(x => x.id === last.byDoc[d.id])?.id || d.tabs[0]?.id;
+    const more = h("button", { type: "button", class: "icon doc-more", text: "⋯", "aria-label": t("doc.menu", d.title), title: t("doc.menu", d.title),
+      onclick: e => { e.preventDefault(); e.stopPropagation(); menu(more, [
+        { label: t("doc.trash"), danger: true, confirm: t("doc.trashAsk"), fn: async () => {
+          const r = await sync.call("docTrash", { doc: d.id });
+          if (!r.ok) callFailed(r); else loadTrash();
+        } },
+      ]); } });
+    return h("li", { class: "docitem" },
+      h("a", { class: "doc-link", href: tab ? tabHref(tab) : "#/" },
+        h("span", { class: "doc-ico", "aria-hidden": "true" }),
+        h("span", { class: "doc-main" }, h("span", { class: "docitem-title", text: d.title }),
+          h("span", { class: "doc-meta", text: [t("doc.updated", fmtDate(d.updated)), t("doc.tabs", d.tabs.length), t("doc.lines", d.lines)].join(" · ") }))),
+      more);
+  }) : [h("li", { class: "doc-none", text: docs.length ? t("home.none") : t("home.empty") })]));
+
+  const tbox = document.getElementById("home-trash");
+  tbox.hidden = !trash.length;
+  document.getElementById("home-trash-h").textContent = t("home.trash", trash.length);
+  document.getElementById("home-trash-note").textContent = t("home.trashNote", trashDays);
+  document.getElementById("home-trash-list").replaceChildren(...trash.map(d => {
+    const purge = h("button", { type: "button", class: "btn small danger", text: t("doc.purge") });
+    purge.onclick = async () => {
+      if (!purge.dataset.armed) { purge.dataset.armed = "1"; purge.textContent = t("doc.purgeAsk"); return; }
+      const r = await sync.call("docPurge", { doc: d.id });
+      if (!r.ok) callFailed(r); else loadTrash();
+    };
+    return h("li", { class: "docitem trashed" },
+      h("span", { class: "doc-main" }, h("span", { class: "docitem-title", text: d.title }), h("span", { class: "doc-meta", text: t("doc.trashed", fmtDate(d.deleted)) })),
+      h("button", { type: "button", class: "btn small", text: t("doc.restore"), onclick: async () => {
+        const r = await sync.call("docRestore", { doc: d.id });
+        if (!r.ok) callFailed(r); else loadTrash();
+      } }),
+      purge);
+  }));
+}
+
+/* ---------- version history ---------- */
+const hist = { open: false, list: [], sel: null, v: null, vtab: null };
+const $hist = document.getElementById("hist");
+document.getElementById("btn-hist").onclick = () => hist.open ? closeHistory() : openHistory();
+function openHistory() {
+  if (mode !== "doc" || !curDoc) return;
+  leaveEditors();
+  hist.open = true; hist.sel = null; hist.v = null; hist.list = [];
+  $hist.replaceChildren();
+  document.body.classList.add("hist-open");
+  document.getElementById("btn-hist").setAttribute("aria-pressed", "true");
+  loadVersions();
+  renderHist();
+  renderPreview();
+}
+function closeHistory(rerender = true) {
+  if (!hist.open) return;
+  hist.open = false; hist.v = null; hist.sel = null;
+  document.body.classList.remove("hist-open");
+  document.getElementById("btn-hist").setAttribute("aria-pressed", "false");
+  document.getElementById("preview").replaceChildren();
+  if (rerender) { builtFor = ""; render(); }
+}
+async function loadVersions() {
+  const doc = curDoc;
+  const r = await sync.call("versions", { doc });
+  if (!hist.open || doc !== curDoc) return;
+  if (r.ok) hist.list = r.data; else hist.list = [];
+  renderHist();
+}
+const reasonText = v => v.reason === "auto" ? "" : t("hist.reason." + v.reason);
+function renderHist() {
+  if (!hist.open) return;
+  const list = $hist.querySelector(".vlist");
+  if (list) { list.replaceChildren(...versionItems()); return; }      // keep a name being typed
+  buildHist();
+}
+function versionItems() {
+  return hist.list.length ? hist.list.map(v => h("li", {},
+    h("button", { type: "button", class: "vitem", "aria-current": v.id === hist.sel ? "true" : null, onclick: () => selectVersion(v.id) },
+      h("span", { class: "v-time", text: fmtDate(v.at) }),
+      v.label ? h("span", { class: "v-label", text: v.label }) : null,
+      h("span", { class: "v-meta", text: [reasonText(v), t("doc.lines", v.lines)].filter(Boolean).join(" · ") }))))
+    : [h("li", { class: "v-none", text: t("hist.empty") })];
+}
+function buildHist() {
+  const naming = h("div", { class: "hist-save" });
+  const showSave = () => naming.replaceChildren(h("button", { type: "button", class: "btn", text: t("hist.saveNow"), onclick: () => {
+    naming.replaceChildren(labelForm("", async label => {
+      const r = await sync.call("versionSave", { doc: curDoc, label });
+      if (!r.ok) callFailed(r); else { flashNotice("hist", t("hist.saved")); loadVersions(); }
+      showSave();
+    }, showSave));
+  } }));
+  showSave();
+  $hist.replaceChildren(
+    h("div", { class: "hist-head" }, h("b", { text: t("hist.h") }), h("button", { type: "button", class: "icon", text: "×", "aria-label": t("hist.close"), title: t("hist.close"), onclick: () => closeHistory() })),
+    naming,
+    h("ol", { class: "vlist" }, versionItems()),
+    h("p", { class: "hist-note", text: t("hist.note") }));
+}
+function labelForm(value, onSave, onCancel) {
+  const input = h("input", { class: "label-in", value, placeholder: t("hist.labelPh"), maxLength: 80, "aria-label": t("hist.labelPh") });
+  const save = () => { const v = input.value.trim(); if (v) onSave(v); };
+  input.addEventListener("keydown", e => { if (e.isComposing) return; if (e.key === "Enter") { e.preventDefault(); save(); } if (e.key === "Escape") onCancel(); });
+  queueMicrotask(() => { input.focus(); input.select(); });           // right after the caller puts it on the page
+  return h("div", { class: "label-form" }, input, h("button", { type: "button", class: "btn small", text: t("hist.save"), onclick: save }),
+    h("button", { type: "button", class: "btn small", text: t("clear.no"), onclick: onCancel }));
+}
+async function selectVersion(id) {
+  hist.sel = id; hist.v = null;
+  renderHist(); renderPreview();
+  const r = await sync.call("version", { id });
+  if (!hist.open || hist.sel !== id) return;
+  if (!r.ok) { callFailed(r); return; }
+  hist.v = r.data;
+  const tabs = r.data.data.tabs;
+  hist.vtab = (tabs.find(x => x.id === curTab) || tabs[0])?.id || null;
+  renderPreview();
+}
+function renderPreview() {
+  const box = document.getElementById("preview");
+  if (!hist.open) return;
+  hist.shown = previewKey();
+  if (!hist.v) { box.replaceChildren(h("div", { class: "pv-empty", text: hist.sel ? t("hist.loading") : t("hist.pick") })); return; }
+  const v = hist.v, tabs = v.data.tabs;
+  const vt = tabs.find(x => x.id === hist.vtab) || tabs[0];
+  const restore = h("button", { type: "button", class: "btn primary", text: t("hist.restore") });
+  restore.onclick = async () => {
+    if (!restore.dataset.armed) { restore.dataset.armed = "1"; restore.textContent = t("hist.restoreYes"); restore.classList.add("armed"); restoreNote.hidden = false; return; }
+    restore.disabled = true;
+    const r = await sync.call("restore", { id: v.id });
+    if (!r.ok) { callFailed(r); restore.disabled = false; return; }
+    closeHistory();
+    flashNotice("hist", t("hist.restored", fmtDate(v.at)));
+  };
+  const restoreNote = h("div", { class: "pv-note", text: t("hist.restoreAsk"), hidden: true });
+  const nameBox = h("span", {});
+  const showName = () => nameBox.replaceChildren(h("button", { type: "button", class: "btn", text: v.label ? t("hist.rename") : t("hist.name"), onclick: () => {
+    nameBox.replaceChildren(labelForm(v.label, async label => {
+      const r = await sync.call("versionLabel", { id: v.id, label });
+      if (!r.ok) callFailed(r); else { v.label = label; loadVersions(); }
+      showName(); renderPreviewHead();
+    }, showName));
+  } }));
+  showName();
+  const head = h("div", { class: "pv-title" });
+  const renderPreviewHead = () => head.replaceChildren(...[h("b", { text: fmtDate(v.at) }), v.label ? h("span", { class: "v-label", text: v.label }) : null, h("span", { class: "pv-ro", text: t("hist.readonly") })].filter(Boolean));
+  renderPreviewHead();
+  const cols = columns();
+  const sheets = h("div", { class: "sheets " + (cols.length > 1 ? "multi" : "single"), style: `--cols:${cols.length}` }, cols.map(l => {
+    const ed = h("div", { class: "ed ro", lang: LANGS[l].tag, dataset: { lang: l } });
+    for (const r of vt?.lines || []) {
+      const div = makeBlock(r.id);
+      renderBlock(div, lineOf(r.d, l));
+      if (r.d.src === l && cols.length > 1) div.classList.add("is-src");
+      ed.append(div);
+    }
+    if (!ed.children.length) ed.append(h("div", { class: "blk pv-blank", text: t("hist.blankTab") }));
+    return h("section", { class: "sheet" }, sheetHead(l), h("div", { class: "page" }, ed));
+  }));
+  box.replaceChildren(
+    h("div", { class: "pv-bar" }, head, h("span", { class: "spacer" }), nameBox, restore),
+    restoreNote,
+    tabs.length > 1 ? h("div", { class: "pv-tabs", role: "tablist" }, tabs.map(x => h("button", { type: "button", role: "tab", class: "chip", "aria-selected": String(x.id === vt.id), text: x.title,
+      onclick: () => { hist.vtab = x.id; renderPreview(); } }))) : null,
+    sheets);
+  requestAnimationFrame(() => syncRows([...box.querySelectorAll(".ed")]));
+}
+
 /* ---------- export ---------- */
+/* GitHub-style anchor for a heading, so links to headings still work in the exported file */
+const slug = s => s.toLowerCase().trim().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
 function markdownFor(lang) {
-  const lines = blocks.map(b => lineOf(b.d, lang)).filter(t => t.trim());
+  const anchors = new Map(), used = new Map();
+  for (const b of blocks) {
+    const p = parse(lineOf(b.d, lang));
+    if (!p.kind.startsWith("h")) continue;
+    const base = slug(plainInline(p.body)) || "section";
+    const n = used.get(base) || 0; used.set(base, n + 1);
+    anchors.set(b.id, n ? `${base}-${n}` : base);
+  }
+  const lines = blocks.map(b => lineOf(b.d, lang)).filter(t => t.trim())
+    .map(s => s.replace(/\]\(#([a-z0-9]{6,40})\)/g, (m, id) => anchors.has(id) ? `](#${anchors.get(id)})` : m));
   let out = "";
   lines.forEach((t, i) => {
     if (i) {
@@ -695,13 +1249,16 @@ function markdownFor(lang) {
   });
   return out + "\n";
 }
+const fileSafe = s => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim().slice(0, 80) || "minutes";
 /* .md alone, or a .zip with the .md and an img/ folder when the exported text has images */
 document.getElementById("btn-export").onclick = async () => {
   const cols = columns();
   const data = cols.length > 1
     ? cols.map(l => `<!-- ${LANGS[l].label} -->\n\n` + markdownFor(l)).join("\n---\n\n")
     : markdownFor(cols[0]);
-  const base = cols.length > 1 ? "minutes-ja-en-zh" : `minutes-${cols[0]}`;
+  const d = docOf(curDoc), tb = d?.tabs.find(x => x.id === curTab);
+  const name0 = d ? fileSafe(d.tabs.length > 1 ? `${d.title}-${tb?.title || ""}` : d.title) : "minutes";
+  const base = cols.length > 1 ? `${name0}-ja-en-zh` : `${name0}-${cols[0]}`;
   const imgs = [...new Set(blocks.flatMap(b => cols.map(l => imageOf(textOf(b.d, l))).filter(Boolean)))];
   let blob = new Blob([data], { type: "text/markdown;charset=utf-8" }), name = base + ".md";
   if (imgs.length) {
@@ -716,8 +1273,7 @@ document.getElementById("btn-export").onclick = async () => {
       }
       blob = new Blob([zip(files)], { type: "application/zip" }); name = base + ".zip";
     } catch {
-      notice("export", t("err.img_export"), "err");
-      setTimeout(() => notice("export", null), 8000);
+      flashNotice("export", t("err.img_export"), "err", 8000);
       return;
     } finally { btn.disabled = false; }
   }
@@ -730,7 +1286,7 @@ document.getElementById("btn-export").onclick = async () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
 };
 
-/* ---------- clear all (two-step) ---------- */
+/* ---------- clear the tab (two-step) ---------- */
 function resetClear() {
   const zone = document.getElementById("clear-zone");
   const b = document.createElement("button");
@@ -755,10 +1311,24 @@ function askClear() {
 }
 document.getElementById("btn-clear").onclick = askClear;
 
+/* ---------- the whole page ---------- */
+function renderAll() {
+  document.body.classList.toggle("home", mode === "home");
+  document.body.classList.toggle("doc", mode === "doc");
+  renderTitle();
+  if (mode === "home") { closeSideMobile(); renderHome(); renderSummary(); window.scrollTo(0, 0); return; }
+  renderTabs();
+  render();
+}
+
 /* ---------- boot ---------- */
 function commitAll() { for (const ed of editors()) if (ed._active && dirty(ed._active)) commit(ed, ed._active); }
 function reloadForLogin() { commitAll(); location.reload(); }
 addEventListener("pagehide", commitAll);
+
+/* the sticky sidebar and history panel start below the header, whatever its height */
+const $header = document.querySelector("header");
+new ResizeObserver(() => document.documentElement.style.setProperty("--head-h", $header.offsetHeight + "px")).observe($header);
 
 /* ---------- UI language ---------- */
 function failText(f) {
@@ -776,6 +1346,8 @@ $ui.onchange = () => {
   for (const ed of editors()) for (const d of ed.children) applyStatus(ed, d);
   resetClear();
   connState(lastConn);
+  renderAll();
+  if (hist.open) { $hist.replaceChildren(); renderHist(); renderPreview(); }
 };
 
 function connState(s) {
@@ -793,35 +1365,66 @@ function connState(s) {
   renderSummary();
 }
 
-render();
+applySide();
+{
+  const r = route();
+  mode = r.home ? "home" : "doc";
+  wantTab = r.home ? null : r.tab;
+}
+renderAll();
 sync = connect({
+  tab: () => mode === "home" ? "home" : (wantTab || curTab || ""),
   onState: connState,
+  onDocs(list) {
+    docs = list;
+    if (mode === "home") loadTrash();
+    renderTitle();
+    if (mode === "home") renderHome(); else renderTabs();
+  },
   onSnapshot(m) {
+    if (mode !== "doc") return;                       // went back to the list meanwhile
+    if (curTab && m.tab !== curTab) { leaveEditors(); if (hist.open && m.doc !== curDoc) closeHistory(false); }
+    curTab = m.tab; curDoc = m.doc; wantTab = m.tab;
+    remember(m.doc, m.tab);
+    const want = tabHref(m.tab);
+    if (location.hash !== want) history.replaceState(null, "", want);
     loaded = true;
     limits = m.limits || limits;
     blocks = m.blocks;
     blocksById = new Map(blocks.map(b => [b.id, b]));
     status = new Map(Object.entries(m.status || {}));
     document.getElementById("btn-export").hidden = false;
-    render();
+    renderAll();
+    if (hist.open) loadVersions();
+    if (pendingJump) { const id = pendingJump; pendingJump = null; requestAnimationFrame(() => jumpTo(id)); }
+    else if (focusTitle) { focusTitle = false; $title.focus(); $title.select(); }
   },
-  onUpsert(id, d) {
+  onUpsert(id, d, tab) {
+    if (tab && tab !== curTab) return;
     const old = blocksById.get(id);
     if (old) old.d = d;
     else { const b = { id, d }; blocks.push(b); blocksById.set(id, b); }
     if (!old || old.d.order !== d.order) blocks.sort((a, b) => (a.d.order - b.d.order) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     render();
   },
-  onDelete(id) {
+  onDelete(id, tab) {
+    if (tab && tab !== curTab) return;
     if (!blocksById.has(id)) return;
     blocksById.delete(id);
     blocks = blocks.filter(b => b.id !== id);
     status.delete(id);
     render();
   },
-  onStatus(id, st) {
+  onStatus(id, st, tab) {
+    if (tab && tab !== curTab) return;
     if (st.busy || st.fail) status.set(id, st); else status.delete(id);
     refreshStatus();
+  },
+  onVersions(doc) { if (hist.open && doc === curDoc) loadVersions(); if (mode === "home") loadTrash(); },
+  onGone() {
+    if (mode !== "doc") return;
+    flashNotice("gone", t("doc.gone"), "warn", 8000);
+    goHome();
   },
   onError: onServerError,
   onAck: renderSummary,

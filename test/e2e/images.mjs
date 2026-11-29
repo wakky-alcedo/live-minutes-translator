@@ -97,11 +97,11 @@ ok((await lines(A, "ja")).filter(l => l.img).length === nImg, "nothing inserted 
 
 // 6. export: zip with the .md and the images
 const [dl] = await Promise.all([A.waitForEvent("download"), A.click("#btn-export")]);
-ok(dl.suggestedFilename() === "minutes-ja.zip", "export is a zip: " + dl.suggestedFilename());
+ok(dl.suggestedFilename() === "議事録-ja.zip", "export is a zip: " + dl.suggestedFilename());
 const z = readFileSync(await dl.path());
 const entries = readZip(z);
 console.log("  zip:", JSON.stringify(Object.keys(entries).map(n => n.replace(/[0-9a-f]{64}/, "<hash>"))));
-const md = entries["minutes-ja.md"]?.toString("utf8") || "";
+const md = entries["議事録-ja.md"]?.toString("utf8") || "";
 const refs = [...md.matchAll(/!\[\]\((img\/[^)]+)\)/g)].map(m => m[1]);
 ok(refs.length === 2 && refs.every(r => entries[r] && entries[r].subarray(0, 4).toString("hex") === "89504e47"), "every image the .md refers to is in the zip");
 ok(md.startsWith("# 画像テスト"), "md text kept");

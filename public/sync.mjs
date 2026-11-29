@@ -3,7 +3,10 @@
      so nothing typed is lost while offline or while the Access login is renewed.
    - On close it probes /api/me: if the Access session is gone (redirect to the login page,
      or 401/403) the state becomes "expired" and the page offers a reload (which shows the
-     login); otherwise it reconnects with backoff. The outbox is flushed on every connect. */
+     login); otherwise it reconnects with backoff. The outbox is flushed on every connect.
+   - The connection looks at one tab (h.tab(); "home" = the document list): sent on the URL when
+     connecting, and with "open" when it changes. Edits carry their tab, so an edit made in
+     one tab and sent after switching to another still lands where it was written. */
 
 const OUTBOX_KEY = "sangengo:outbox";
 
@@ -15,7 +18,12 @@ export function connect(h) {
   const save = () => { try { localStorage.setItem(OUTBOX_KEY, JSON.stringify([...outbox.values()])); } catch {} };
 
   const setState = s => { if (state !== s) { state = s; h.onState(s); } };
-  const url = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws${location.search}`;
+  const url = () => {
+    const q = new URLSearchParams(location.search);
+    const tab = h.tab();
+    if (tab) q.set("tab", tab); else q.delete("tab");
+    return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?${q}`;
+  };
 
   function open() {
     clearTimeout(probeTimer);
@@ -23,10 +31,13 @@ export function connect(h) {
     try { ws = new WebSocket(url()); } catch { return lost(); }
     ws.onmessage = e => {
       let m; try { m = JSON.parse(e.data); } catch { return; }
-      if (m.t === "snapshot") { backoff = 500; setState("open"); h.onSnapshot(m); flush(); }
-      else if (m.t === "upsert") h.onUpsert(m.id, m.d);
-      else if (m.t === "delete") h.onDelete(m.id);
-      else if (m.t === "status") h.onStatus(m.id, { busy: m.busy, fail: m.fail });
+      if (m.t === "docs") { backoff = 500; h.onDocs(m.docs); if (state !== "open") { setState("open"); flush(); } }
+      else if (m.t === "snapshot") { backoff = 500; h.onSnapshot(m); if (state !== "open") { setState("open"); flush(); } }
+      else if (m.t === "upsert") h.onUpsert(m.id, m.d, m.tab);
+      else if (m.t === "delete") h.onDelete(m.id, m.tab);
+      else if (m.t === "status") h.onStatus(m.id, { busy: m.busy, fail: m.fail }, m.tab);
+      else if (m.t === "versionsChanged") h.onVersions?.(m.doc);
+      else if (m.t === "gone") h.onGone?.();
       else if (m.t === "ack") ack(m);
     };
     ws.onclose = () => { ws = null; lost(); };
@@ -82,7 +93,7 @@ export function connect(h) {
     sendRaw(m);
   }
 
-  /* whole-meeting actions: only while connected */
+  /* everything else (tabs, documents, versions): only while connected; resolves with the ack ({ok, code, data}) */
   function call(m) {
     return new Promise(resolve => {
       const rid = "c" + (++seq);
@@ -93,7 +104,9 @@ export function connect(h) {
 
   open();
   return {
-    commit: (id, lang, text, order) => edit({ t: "commit", id, lang, text, order }),
+    commit: (id, lang, text, order, tab) => edit({ t: "commit", id, lang, text, order, tab }),
+    open: tab => { sendRaw({ t: "open", tab: tab || "home" }); },
+    call: (t, args = {}) => call({ ...args, t }),
     del: id => edit({ t: "delete", id }),
     retryAll: () => call({ t: "retryAll" }),
     clearAll: () => call({ t: "clearAll" }),
