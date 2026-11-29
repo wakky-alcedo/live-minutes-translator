@@ -37,6 +37,7 @@ export function connect(h) {
       else if (m.t === "delete") h.onDelete(m.id, m.tab);
       else if (m.t === "status") h.onStatus(m.id, { busy: m.busy, fail: m.fail }, m.tab);
       else if (m.t === "versionsChanged") h.onVersions?.(m.doc);
+      else if (m.t === "presence") h.onPresence?.(m);
       else if (m.t === "gone") h.onGone?.();
       else if (m.t === "ack") ack(m);
     };
@@ -106,6 +107,7 @@ export function connect(h) {
   return {
     commit: (id, lang, text, order, tab) => edit({ t: "commit", id, lang, text, order, tab }),
     open: tab => { sendRaw({ t: "open", tab: tab || "home" }); },
+    cursor: c => { sendRaw({ t: "cursor", ...(c || {}) }); },        // where the caret is; lost when offline, which is fine
     call: (t, args = {}) => call({ ...args, t }),
     del: id => edit({ t: "delete", id }),
     retryAll: () => call({ t: "retryAll" }),

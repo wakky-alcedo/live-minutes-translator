@@ -94,6 +94,19 @@ await sleep(500);
 ok((await B.$$("#tablist .tab")).length === 2, "B sees both tabs");
 ok((await B.inputValue("#doc-title")) === "第3回 定例", "B sees the title");
 
+// 7b. presence: B sees A's face and caret; A sees B
+await A.click("#sheets .ed .blk:first-child");
+await A.keyboard.press("End");
+await sleep(900);
+const faces = await B.$$eval("#peers .peer", ps => ps.map(p => p.title));
+ok(faces.some(f => f.startsWith("alice")), "B sees alice in the header: " + JSON.stringify(faces));
+const carets = await B.$$eval("#sheets .rcaret .rname", e => e.map(x => x.textContent));
+ok(carets.includes("alice"), "B sees alice's caret: " + JSON.stringify(carets));
+const caretBox = await B.$eval("#sheets .rcaret", e => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }).catch(() => [0, 0]);
+ok(caretBox[1] > 10, "the caret has the height of a line: " + caretBox);
+ok((await A.$$eval("#peers .peer", ps => ps.map(p => p.title))).some(f => f.startsWith("bob")), "A sees bob");
+ok((await A.$$("#tablist .tab-peer")).length >= 1, "the tab list shows who is on which tab");
+
 // 8. rename a tab (double click), B follows
 await A.dblclick("#tablist .tab:nth-child(2) .tab-name");
 await A.keyboard.press("Control+A");
@@ -119,7 +132,19 @@ await A.keyboard.press("Enter");
 await sleep(2500);
 await A.click("#btn-hist");
 await A.waitForSelector("#hist .vitem");
-const vitems = await A.$$("#hist .vitem");
+let vitems = await A.$$("#hist .vitem");
+await vitems[0].click();                                            // the newest: has the change
+await A.waitForSelector("#preview .ed.ro .blk");
+await sleep(200);
+ok((await A.$$("#preview .ed.diff .df-chg")).length >= 1, "the change is marked in the preview");
+ok((await A.textContent("#preview .pv-sum")).includes("変更 1"), "a summary of the changes: " + await A.textContent("#preview .pv-sum"));
+ok((await A.textContent("#preview .pv-title")).includes("alice"), "who edited is shown");
+ok((await A.textContent("#hist .vlist")).includes("alice"), "the list shows who edited");
+ok(((await A.getAttribute("#preview .df-chg", "title")) || "").includes("変更前"), "the old text is in the tooltip");
+await A.click("#preview .pv-toggle input");
+ok((await A.$$("#preview .ed.diff")).length === 0, "changes can be hidden");
+await A.click("#preview .pv-toggle input");
+vitems = await A.$$("#hist .vitem");
 await vitems[vitems.length > 1 ? 1 : 0].click();                   // the version before the change
 await A.waitForSelector("#preview .ed.ro .blk");
 const pv = await A.$$eval("#preview .ed.ro .blk", ds => ds.map(d => d.textContent));

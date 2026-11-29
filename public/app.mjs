@@ -23,7 +23,7 @@ let pendingJump = null;        // a heading to scroll to once its tab has loaded
 let focusTitle = false;        // a new document: put the caret in its title
 
 /* ---------- settings (per viewer) ---------- */
-const settings = { idle: 5000, view: "ja", side: true };
+const settings = { idle: 5000, view: "ja", side: true, changes: true };
 try { Object.assign(settings, JSON.parse(localStorage.getItem("sangengo:settings") || "{}")); } catch {}
 const $idle = document.getElementById("opt-idle");
 $idle.value = String(settings.idle);
@@ -66,7 +66,7 @@ function applyRoute() {
   if (r.home) {
     if (mode !== "home") {
       leaveEditors();
-      mode = "home"; wantTab = null; curTab = curDoc = null;
+      mode = "home"; wantTab = null; curTab = curDoc = null; peers = []; renderPeers();
       closeHistory(false);
       resetTab();
       sync?.open("home");
@@ -156,7 +156,7 @@ function imageNodes(name, body) {
   src.className = "imsrc"; src.textContent = body;
   const im = document.createElement("img");
   im.className = "pimg"; im.alt = ""; im.draggable = false; im.contentEditable = "false";
-  im.addEventListener("load", () => syncHeights(), { once: true });
+  im.addEventListener("load", () => { syncHeights(); caretsSoon(); }, { once: true });
   im.src = "img/" + name;
   return [src, im];
 }
@@ -552,6 +552,7 @@ function changed(ed) {
   }
   syncHeights();
   outlineSoon();
+  caretsSoon();
 }
 
 /* ---------- commit one line ---------- */
@@ -714,9 +715,10 @@ function render() {
   renderSummary();
   syncHeights();
   renderOutline();
+  caretsSoon();
   if (hist.open && previewKey() !== hist.shown) renderPreview();
 }
-const previewKey = () => [hist.v?.id, hist.vtab, columns().join(","), uiLang()].join(":");
+const previewKey = () => [hist.v?.id, hist.vtab, columns().join(","), uiLang(), settings.changes].join(":");
 
 /* in the 3-language view, the same line starts at the same height on every sheet */
 function syncRows(eds) {
@@ -870,6 +872,11 @@ document.getElementById("btn-side").onclick = () => {
   else { settings.side = !settings.side; saveSettings(); applySide(); syncHeights(); }
 };
 document.getElementById("side-shade").onclick = closeSideMobile;
+/* phones: settings and less used buttons behind "⋯" */
+document.getElementById("btn-more").onclick = e => {
+  const open = document.body.classList.toggle("more-open");
+  e.currentTarget.setAttribute("aria-expanded", String(open));
+};
 function closeSideMobile() { document.body.classList.remove("side-m"); }
 
 function renderTabs() {
@@ -888,6 +895,7 @@ function renderTabs() {
       cur ? h("ol", { class: "outline", id: "outline", "aria-label": t("outline.aria") }) : null);
   }));
   renderOutline();
+  renderTabDots();
 }
 document.getElementById("tab-add").onclick = async () => {
   const d = docOf(curDoc);
@@ -1104,6 +1112,7 @@ function openHistory() {
   hist.open = true; hist.sel = null; hist.v = null; hist.list = [];
   $hist.replaceChildren();
   document.body.classList.add("hist-open");
+  caretsSoon();
   document.getElementById("btn-hist").setAttribute("aria-pressed", "true");
   loadVersions();
   renderHist();
@@ -1136,7 +1145,8 @@ function versionItems() {
     h("button", { type: "button", class: "vitem", "aria-current": v.id === hist.sel ? "true" : null, onclick: () => selectVersion(v.id) },
       h("span", { class: "v-time", text: fmtDate(v.at) }),
       v.label ? h("span", { class: "v-label", text: v.label }) : null,
-      h("span", { class: "v-meta", text: [reasonText(v), t("doc.lines", v.lines)].filter(Boolean).join(" · ") }))))
+      h("span", { class: "v-meta", text: [reasonText(v), t("doc.lines", v.lines)].filter(Boolean).join(" · ") }),
+      v.authors?.length ? h("span", { class: "v-authors" }, v.authors.map(n => h("span", { class: "v-author", style: `--c:${colorOf(n)}`, text: n }))) : null)))
     : [h("li", { class: "v-none", text: t("hist.empty") })];
 }
 function buildHist() {
@@ -1166,7 +1176,7 @@ function labelForm(value, onSave, onCancel) {
 async function selectVersion(id) {
   hist.sel = id; hist.v = null;
   renderHist(); renderPreview();
-  const r = await sync.call("version", { id });
+  const r = await sync.call("version", { id, prev: true });
   if (!hist.open || hist.sel !== id) return;
   if (!r.ok) { callFailed(r); return; }
   hist.v = r.data;
@@ -1201,28 +1211,197 @@ function renderPreview() {
   } }));
   showName();
   const head = h("div", { class: "pv-title" });
-  const renderPreviewHead = () => head.replaceChildren(...[h("b", { text: fmtDate(v.at) }), v.label ? h("span", { class: "v-label", text: v.label }) : null, h("span", { class: "pv-ro", text: t("hist.readonly") })].filter(Boolean));
+  const renderPreviewHead = () => head.replaceChildren(...[h("b", { text: fmtDate(v.at) }), v.label ? h("span", { class: "v-label", text: v.label }) : null,
+    v.authors?.length ? h("span", { class: "v-by", text: t("hist.authors", v.authors.join(", ")) }) : null,
+    h("span", { class: "pv-ro", text: t("hist.readonly") })].filter(Boolean));
   renderPreviewHead();
+  const show = settings.changes && !!v.prev;
+  const diffs = new Map(tabs.map(x => [x.id, diffTab(x, v.prev?.data.tabs.find(p => p.id === x.id), !!v.prev)]));
+  const diff = diffs.get(vt?.id);
   const cols = columns();
   const sheets = h("div", { class: "sheets " + (cols.length > 1 ? "multi" : "single"), style: `--cols:${cols.length}` }, cols.map(l => {
-    const ed = h("div", { class: "ed ro", lang: LANGS[l].tag, dataset: { lang: l } });
-    for (const r of vt?.lines || []) {
-      const div = makeBlock(r.id);
+    const ed = h("div", { class: "ed ro" + (show ? " diff" : ""), lang: LANGS[l].tag, dataset: { lang: l } });
+    for (const row of diff.rows) {
+      if (row.st === "del" && !show) continue;
+      const r = row.r, div = makeBlock(r.id + (row.st === "del" ? "-del" : ""));
       renderBlock(div, lineOf(r.d, l));
-      if (r.d.src === l && cols.length > 1) div.classList.add("is-src");
+      if (r.d.src === l && cols.length > 1 && row.st !== "del") div.classList.add("is-src");
+      if (show && row.st !== "same") {
+        div.classList.add("df-" + row.st);
+        const tip = [row.st === "del" ? t("hist.deletedLine") : null, row.old ? t("hist.before", lineOf(row.old, l)) : null, row.st !== "del" && r.d.by ? t("hist.by", r.d.by) : null];
+        div.title = tip.filter(Boolean).join("\n");
+      }
       ed.append(div);
     }
     if (!ed.children.length) ed.append(h("div", { class: "blk pv-blank", text: t("hist.blankTab") }));
     return h("section", { class: "sheet" }, sheetHead(l), h("div", { class: "page" }, ed));
   }));
+  const toggle = h("label", { class: "pv-toggle" }, h("input", { type: "checkbox", checked: settings.changes, onchange: e => { settings.changes = e.target.checked; saveSettings(); renderPreview(); } }), t("hist.showChanges"));
+  const sum = !v.prev ? t("hist.first") : diff.n.add + diff.n.chg + diff.n.del ? t("hist.diffSum", diff.n.add, diff.n.chg, diff.n.del) : t("hist.noChange");
   box.replaceChildren(
     h("div", { class: "pv-bar" }, head, h("span", { class: "spacer" }), nameBox, restore),
     restoreNote,
-    tabs.length > 1 ? h("div", { class: "pv-tabs", role: "tablist" }, tabs.map(x => h("button", { type: "button", role: "tab", class: "chip", "aria-selected": String(x.id === vt.id), text: x.title,
-      onclick: () => { hist.vtab = x.id; renderPreview(); } }))) : null,
+    h("div", { class: "pv-sub" }, toggle, h("span", { class: "pv-sum", text: sum })),
+    tabs.length > 1 ? h("div", { class: "pv-tabs", role: "tablist" }, tabs.map(x => {
+      const dn = diffs.get(x.id).n;
+      return h("button", { type: "button", role: "tab", class: "chip" + (show && (dn.add + dn.chg + dn.del) ? " changed" : ""), "aria-selected": String(x.id === vt.id), text: x.title,
+        title: show && (dn.add + dn.chg + dn.del) ? t("hist.diffSum", dn.add, dn.chg, dn.del) : null,
+        onclick: () => { hist.vtab = x.id; renderPreview(); } });
+    })) : "",
     sheets);
   requestAnimationFrame(() => syncRows([...box.querySelectorAll(".ed")]));
 }
+
+/* lines of a tab compared with the same tab in the version before:
+   rows in order, each {st: same|add|chg|del, r, old}; deleted lines sit after the line that preceded them */
+function diffTab(cur, prev, hasPrev) {
+  const lines = cur?.lines || [];
+  const n = { add: 0, chg: 0, del: 0 };
+  if (!hasPrev) return { rows: lines.map(r => ({ st: "same", r })), n };
+  const old = new Map((prev?.lines || []).map(r => [r.id, r]));
+  const now = new Set(lines.map(r => r.id));
+  const ghosts = new Map();                         // anchor id ("" = top) -> deleted rows
+  let anchor = "";
+  for (const r of prev?.lines || []) {
+    if (now.has(r.id)) { anchor = r.id; continue; }
+    if (!ghosts.has(anchor)) ghosts.set(anchor, []);
+    ghosts.get(anchor).push({ st: "del", r });
+    n.del++;
+  }
+  const rows = [...(ghosts.get("") || [])];
+  for (const r of lines) {
+    const o = old.get(r.id);
+    if (!o) { rows.push({ st: "add", r }); n.add++; }
+    else if (o.d.ver !== r.d.ver || (o.d.pre || "") !== (r.d.pre || "")) { rows.push({ st: "chg", r, old: o.d }); n.chg++; }
+    else rows.push({ st: "same", r });
+    rows.push(...(ghosts.get(r.id) || []));
+  }
+  return { rows, n };
+}
+
+/* ---------- presence: who else has this document open, and their carets ---------- */
+let you = null;                    // this connection's id (from the server)
+let peers = [];                    // others with this document open: [{cid, name, tab, cursor}]
+const PEER_COLORS = ["#e8710a", "#1a73e8", "#d93025", "#188038", "#a142f4", "#e52592", "#0f9d9a", "#b06000"];
+const colorOf = name => { let x = 0; for (const ch of name) x = (x * 31 + ch.codePointAt(0)) >>> 0; return PEER_COLORS[x % PEER_COLORS.length]; };
+
+/* my caret, sent a few times a second at most */
+let cursorTimer = 0, cursorSent = "";
+function sendCursorSoon() {
+  if (cursorTimer) return;
+  cursorTimer = setTimeout(() => {
+    cursorTimer = 0;
+    if (!sync || sync.state() !== "open") return;
+    const n = getSelection().anchorNode;
+    const ed = n && editors().find(e => e.contains(n));
+    const c = ed && selectionInfo(ed);
+    const cur = ed && (c ? { id: c.div.dataset.id, lang: ed.dataset.lang, a: c.a, b: c.b }
+      : (x => x ? { id: x.div.dataset.id, lang: ed.dataset.lang, a: x.off, b: x.off } : null)(caretInfo(ed)));
+    const key = JSON.stringify(cur || null);
+    if (key === cursorSent) return;
+    cursorSent = key;
+    sync.cursor(cur);
+  }, 200);
+}
+document.addEventListener("selectionchange", sendCursorSoon);
+document.addEventListener("focusout", () => setTimeout(sendCursorSoon, 0));
+
+function onPresence(m) {
+  if (m.doc !== curDoc) return;
+  peers = m.peers.filter(p => p.cid !== you);
+  renderPeers();
+  renderTabDots();
+  caretsSoon();
+}
+/* the round faces in the header: one per person (by name), the ones on this tab first */
+function renderPeers() {
+  const box = document.getElementById("peers");
+  const byName = new Map();
+  for (const p of peers) {
+    const k = byName.get(p.name);
+    if (!k || (p.tab === curTab && k.tab !== curTab)) byName.set(p.name, p);
+  }
+  const list = [...byName.values()].sort((a, b) => (b.tab === curTab) - (a.tab === curTab) || a.name.localeCompare(b.name));
+  const tabTitle = id => docOf(curDoc)?.tabs.find(x => x.id === id)?.title || "";
+  const shown = list.slice(0, 6);
+  box.replaceChildren(...shown.map(p => h("button", {
+    type: "button", class: "peer" + (p.tab === curTab ? "" : " away"), style: `--c:${colorOf(p.name)}`,
+    title: t("peer.title", p.name, tabTitle(p.tab)), "aria-label": t("peer.title", p.name, tabTitle(p.tab)),
+    text: [...p.name][0]?.toUpperCase() || "?",
+    onclick: () => { if (p.cursor) jumpTo(p.cursor.id); else if (p.tab !== curTab) goTab(p.tab); },
+  })), ...(list.length > shown.length ? [h("span", { class: "peer more", text: "+" + (list.length - shown.length), title: list.slice(6).map(p => p.name).join(", ") })] : []));
+}
+/* small dots by each tab in the sidebar: who is on it */
+function renderTabDots() {
+  for (const li of document.querySelectorAll("#tablist .tab")) {
+    const row = li.querySelector(".tab-row");
+    row.querySelector(".tab-peers")?.remove();
+    const on = [...new Set(peers.filter(p => p.tab === li.dataset.tab).map(p => p.name))];
+    if (!on.length) continue;
+    row.insertBefore(h("span", { class: "tab-peers", title: on.join(", ") }, on.slice(0, 4).map(n => h("span", { class: "tab-peer", style: `--c:${colorOf(n)}` }))), row.querySelector(".tab-more"));
+  }
+}
+
+/* others' carets and selections, drawn over the sheets; in other languages' sheets, a bar by the line */
+let caretsQueued = false;
+function caretsSoon() { if (!caretsQueued) { caretsQueued = true; requestAnimationFrame(() => { caretsQueued = false; drawCarets(); }); } }
+function textRects(div, a, b) {
+  const [na, oa] = pointAt(div, a), [nb, ob] = pointAt(div, b);
+  const r = document.createRange();
+  try { r.setStart(na, oa); r.setEnd(nb, ob); } catch { return []; }
+  return [...r.getClientRects()].filter(x => x.width > 0 || a === b);
+}
+function caretRect(div, off) {
+  let rs = textRects(div, off, off);
+  if (!rs.length || !rs[0].height) {                        // inside a hidden marker: the next visible character
+    const w = document.createTreeWalker(div, NodeFilter.SHOW_TEXT);
+    let t2, left = off;
+    while ((t2 = w.nextNode())) {
+      const vis = t2.parentElement.getClientRects().length > 0;
+      if (left <= t2.length && vis) {
+        const r = document.createRange();
+        r.setStart(t2, Math.min(left, t2.length)); r.setEnd(t2, Math.min(left + 1, t2.length));
+        const x = r.getClientRects()[0];
+        if (x) return { left: left < t2.length ? x.left : x.right, top: x.top, height: x.height };
+      }
+      left = Math.max(0, left - t2.length);
+    }
+    const d = div.getBoundingClientRect();
+    return { left: d.left + parseFloat(getComputedStyle(div).paddingLeft), top: d.top, height: parseFloat(getComputedStyle(div).lineHeight) || 24 };
+  }
+  return { left: rs[0].left, top: rs[0].top, height: rs[0].height };
+}
+function drawCarets() {
+  for (const el of document.querySelectorAll("#sheets .carets")) el.remove();
+  if (mode !== "doc" || hist.open) return;
+  const here = peers.filter(p => p.tab === curTab && p.cursor);
+  if (!here.length) return;
+  for (const ed of editors()) {
+    const page = ed.parentNode;
+    const base = page.getBoundingClientRect();
+    const layer = h("div", { class: "carets", "aria-hidden": "true" });
+    const byId = new Map([...ed.children].map(d => [d.dataset.id, d]));
+    for (const p of here) {
+      const div = byId.get(p.cursor.id);
+      if (!div) continue;
+      const c = colorOf(p.name);
+      if (p.cursor.lang !== ed.dataset.lang) {              // another language: mark the line only
+        const d = div.getBoundingClientRect();
+        layer.append(h("div", { class: "rbar", style: `--c:${c};left:${d.left - base.left + 2}px;top:${d.top - base.top}px;height:${d.height}px`, title: p.name }));
+        continue;
+      }
+      const len = norm(div.textContent).length;
+      const a = Math.min(p.cursor.a, len), b = Math.min(p.cursor.b, len);
+      if (a !== b) for (const r of textRects(div, Math.min(a, b), Math.max(a, b)))
+        layer.append(h("div", { class: "rsel", style: `--c:${c};left:${r.left - base.left}px;top:${r.top - base.top}px;width:${r.width}px;height:${r.height}px` }));
+      const r = caretRect(div, b);
+      layer.append(h("div", { class: "rcaret", style: `--c:${c};left:${r.left - base.left}px;top:${r.top - base.top}px;height:${r.height}px` },
+        h("span", { class: "rname", text: p.name })));
+    }
+    page.append(layer);
+  }
+}
+window.addEventListener("resize", caretsSoon);
 
 /* ---------- export ---------- */
 /* GitHub-style anchor for a heading, so links to headings still work in the exported file */
@@ -1384,7 +1563,8 @@ sync = connect({
   onSnapshot(m) {
     if (mode !== "doc") return;                       // went back to the list meanwhile
     if (curTab && m.tab !== curTab) { leaveEditors(); if (hist.open && m.doc !== curDoc) closeHistory(false); }
-    curTab = m.tab; curDoc = m.doc; wantTab = m.tab;
+    if (m.doc !== curDoc) { peers = []; renderPeers(); }
+    curTab = m.tab; curDoc = m.doc; wantTab = m.tab; you = m.you || you;
     remember(m.doc, m.tab);
     const want = tabHref(m.tab);
     if (location.hash !== want) history.replaceState(null, "", want);
@@ -1420,6 +1600,7 @@ sync = connect({
     if (st.busy || st.fail) status.set(id, st); else status.delete(id);
     refreshStatus();
   },
+  onPresence,
   onVersions(doc) { if (hist.open && doc === curDoc) loadVersions(); if (mode === "home") loadTrash(); },
   onGone() {
     if (mode !== "doc") return;
