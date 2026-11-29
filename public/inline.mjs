@@ -3,11 +3,15 @@
    Shared by the browser (display, shortcuts) and the tests. */
 import { parse } from "./line.mjs";
 
+/* text colours: [text]{.red} (Pandoc's bracketed span), and ==highlight== (Obsidian, markdown-it-mark) */
+export const COLORS = ["red", "orange", "green", "blue", "purple"];
 const RULES = [
   { type: "code",   re: /`([^`\n]+)`/y,               open: "`",  close: "`" },
   { type: "strong", re: /\*\*([^*\n](?:.*?[^*\n])?)\*\*/y, open: "**", close: "**" },
   { type: "del",    re: /~~([^~\n](?:.*?[^~\n])?)~~/y, open: "~~", close: "~~" },
+  { type: "mark",   re: /==([^=\n](?:.*?[^=\n])?)==/y, open: "==", close: "==" },
   { type: "em",     re: /\*([^*\s](?:[^*\n]*?[^*\s])?)\*/y, open: "*", close: "*" },
+  { type: "color",  re: /\[([^\]\n]+)\]\{\.(red|orange|green|blue|purple)\}/y },
   { type: "link",   re: /\[([^\]\n]+)\]\(([^()\s]*)\)/y },
 ];
 
@@ -18,13 +22,13 @@ export function parseInline(body) {
   const flush = () => { if (plain) { out.push({ type: "text", text: plain }); plain = ""; } };
   while (i < body.length) {
     let hit = null;
-    if ("`*~[".includes(body[i])) {
+    if ("`*~[=".includes(body[i])) {
       for (const r of RULES) {
         r.re.lastIndex = i;
         const m = r.re.exec(body);
         if (!m) continue;
-        hit = r.type === "link"
-          ? { type: "link", open: "[", inner: m[1], close: "](" + m[2] + ")" }
+        hit = r.type === "link" ? { type: "link", open: "[", inner: m[1], close: "](" + m[2] + ")" }
+          : r.type === "color" ? { type: "color", open: "[", inner: m[1], close: "]{." + m[2] + "}", color: m[2] }
           : { type: r.type, open: r.open, inner: m[1], close: r.close };
         i += m[0].length;
         break;
@@ -75,10 +79,31 @@ export function linkUrlAt(text, off) {
   return null;
 }
 
+/* colour [a, b) of a whole line. Inside (or exactly over) a coloured span: change its colour, or
+   with color null take it off. Otherwise wrap the selection. -> {text, a, b} (the new selection) */
+export function setColor(text, a, b, color) {
+  const pre = parse(text).pre.length;
+  let pos = pre;
+  for (const tok of parseInline(text.slice(pre))) {
+    const len = tok.type === "text" ? tok.text.length : tok.open.length + tok.inner.length + tok.close.length;
+    if (tok.type === "color") {
+      const s = pos + tok.open.length, e = s + tok.inner.length;
+      if ((a >= s && b <= e) || (a <= pos && b >= pos + len && a < e && b > s)) {
+        const inner = color ? `[${tok.inner}]{.${color}}` : tok.inner;
+        return { text: text.slice(0, pos) + inner + text.slice(pos + len), a: pos + (color ? 1 : 0), b: pos + (color ? 1 : 0) + tok.inner.length };
+      }
+    }
+    pos += len;
+  }
+  const sel = text.slice(a, b);
+  if (!color || a === b || /[[\]\n]/.test(sel)) return { text, a, b };
+  return { text: text.slice(0, a) + `[${sel}]{.${color}}` + text.slice(b), a: a + 1, b: b + 1 };
+}
+
 /* a link to a heading of this document: [text](#<line id>). The id is the heading line's, the same
    in every language and kept when the line is edited or translated. */
 const HEADING_LINK_RE = /^#([a-z0-9]{6,40})$/;
 export const headingTarget = url => { const m = HEADING_LINK_RE.exec(url || ""); return m ? m[1] : null; };
 export const headingLink = (label, id) => `[${String(label).replace(/[\[\]\n]/g, "").trim() || "#"}](#${id})`;
 /* plain text of a body: markers dropped, only what is shown */
-export const plainInline = body => parseInline(body).map(t => t.type === "text" ? t.text : t.inner).join("");
+export const plainInline = body => parseInline(body).map(t => t.type === "text" ? t.text : t.type === "code" ? t.inner : plainInline(t.inner)).join("");

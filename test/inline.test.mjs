@@ -50,3 +50,21 @@ test("linkUrlAt: the link under an offset, markers counted", () => {
   assert.equal(linkUrlAt(line, line.indexOf("と")), null);
   assert.equal(linkUrlAt("**[太字ではない](u)**", 3), null);   // flat parsing: bold wins, no link inside
 });
+
+test("colours and highlights: parsed, nested text kept, set / changed / removed", async () => {
+  const { setColor, plainInline } = await import("../public/inline.mjs");
+  const s = "[予算]{.red}は==重要==、[リンク](https://x.test)、[x]{.pink}";
+  const t = parseInline(s);
+  assert.deepEqual(t.filter(x => x.type !== "text").map(x => [x.type, x.inner, x.color]),
+    [["color", "予算", "red"], ["mark", "重要", undefined], ["link", "リンク", undefined]]);
+  assert.equal(back(t), s);
+  for (const plain of ["a == b", "====", "[x]{.red", "[x]{red}"]) assert.equal(back(parseInline(plain)), plain, plain);
+  assert.equal(plainInline("**[太字の赤]{.red}** と ==印=="), "太字の赤 と 印");
+  // wrap, recolour from inside or over the whole span, remove
+  assert.deepEqual(setColor("- 予算を確認", 2, 4, "red"), { text: "- [予算]{.red}を確認", a: 3, b: 5 });
+  assert.deepEqual(setColor("- [予算]{.red}を確認", 3, 5, "blue"), { text: "- [予算]{.blue}を確認", a: 3, b: 5 });
+  assert.deepEqual(setColor("- [予算]{.red}を確認", 2, 12, "green"), { text: "- [予算]{.green}を確認", a: 3, b: 5 });
+  assert.deepEqual(setColor("- [予算]{.red}を確認", 3, 4, null), { text: "- 予算を確認", a: 2, b: 4 });
+  assert.equal(setColor("a [b] c", 0, 5, "red").text, "a [b] c", "brackets in the selection: unchanged");
+  assert.equal(setColor("abc", 1, 1, "red").text, "abc", "nothing selected: unchanged");
+});

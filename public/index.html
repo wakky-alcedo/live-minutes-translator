@@ -222,7 +222,7 @@ body.home [data-doc], body.doc #home { display: none !important; }
 .preview, .hist { display: none; }
 body.hist-open .preview { display: grid; gap: 10px; }
 body.hist-open .hist { display: block; }
-body.hist-open #sheets, body.hist-open .help, body.hist-open #clear-zone, body.hist-open #btn-export { display: none !important; }
+body.hist-open #sheets, body.hist-open .help, body.hist-open #btn-export { display: none !important; }
 
 .wrap { max-width: 1680px; }
 .layout { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 20px; align-items: start; }
@@ -296,6 +296,8 @@ body.doc h1 { font-size: var(--t-sm); font-weight: 500; color: var(--muted); }
 .menu-item:hover:not([disabled]), .menu-item:focus-visible { background: var(--src-bg); }
 .menu-item[disabled] { color: var(--muted); opacity: .5; cursor: default; }
 .menu-item.danger { color: var(--err); }
+.menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
+.doc-rename { flex: 1; min-width: 0; margin: 10px 0 10px 16px; font: inherit; font-weight: 600; padding: 6px 10px; border: 1px solid var(--accent); border-radius: 6px; background: var(--paper); color: var(--ink); }
 .picker { width: 330px; padding: 8px; display: grid; gap: 6px; }
 .pk-h { font-weight: 600; color: var(--muted); font-size: var(--t-xs); padding: 0 2px; }
 .pk-q { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); color: var(--ink); }
@@ -306,6 +308,33 @@ body.doc h1 { font-size: var(--t-sm); font-weight: 500; color: var(--muted); }
 .pk-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pk-tab { color: var(--muted); font-size: var(--t-xs); flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pk-none { color: var(--muted); padding: 6px 8px; }
+
+/* text colours and highlight; lighter shades on the dark theme */
+.c-red { --tc: #d93025; } .c-orange { --tc: #c25e00; } .c-green { --tc: #188038; } .c-blue { --tc: #1a66d2; } .c-purple { --tc: #8a3ffc; }
+:root[data-theme="dark"] .c-red { --tc: #ff7b72; } :root[data-theme="dark"] .c-orange { --tc: #ffa657; } :root[data-theme="dark"] .c-green { --tc: #56d364; }
+:root[data-theme="dark"] .c-blue { --tc: #79b8ff; } :root[data-theme="dark"] .c-purple { --tc: #d2a8ff; }
+.il-color { color: var(--tc); }
+.il-mark { background: #fff0a0; color: inherit; border-radius: 2px; padding: 0 1px; }
+:root[data-theme="dark"] .il-mark { background: #6b5800; }
+
+.fmtbar {
+  position: fixed; z-index: 45; display: flex; align-items: center; gap: 2px; padding: 4px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .18);
+}
+.fmt-btn {
+  min-width: 30px; height: 30px; padding: 0 6px; border: 0; border-radius: 5px; background: none; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; font: 600 14px/1 var(--f-en); color: var(--ink);
+}
+.fmt-btn:hover { background: var(--src-bg); }
+.fmt-btn.i { font-style: italic; font-family: Georgia, serif; }
+.fmt-btn.s { text-decoration: line-through; }
+.fmt-btn.code { font: 500 12px/1 var(--f-mono); }
+.fmt-sep { width: 1px; align-self: stretch; margin: 4px 3px; background: var(--line); }
+.sw-dot { width: 16px; height: 16px; border-radius: 50%; background: var(--tc); }
+.sw.none .sw-dot { background: linear-gradient(135deg, transparent 45%, var(--err) 45% 55%, transparent 55%); border: 1.5px solid var(--muted); }
+.mk-ico { padding: 1px 4px; background: #fff0a0; color: #18202c; border-radius: 2px; }
+@media (pointer: coarse) { .fmt-btn { min-width: 36px; height: 36px; } }
+@media (max-width: 420px) { .fmtbar { flex-wrap: wrap; max-width: calc(100vw - 16px); } }
 
 /* links to a heading, and the heading they lead to */
 .il-hlink { cursor: pointer; text-decoration-style: dotted; }
@@ -339,9 +368,9 @@ body.doc h1 { font-size: var(--t-sm); font-weight: 500; color: var(--muted); }
 .more-btn { display: none; font-weight: 700; letter-spacing: 1px; }
 @media (max-width: 720px) {
   body.doc .more-btn { display: inline-block; }
-  body.doc:not(.more-open) .bar .opts, body.doc:not(.more-open) #btn-export, body.doc:not(.more-open) #clear-zone { display: none; }
+  body.doc:not(.more-open) .bar .opts, body.doc:not(.more-open) #btn-export { display: none; }
   body.doc.more-open .bar .opts { order: 10; width: 100%; padding-top: 4px; }
-  body.doc.more-open #btn-export, body.doc.more-open #clear-zone { order: 11; }
+  body.doc.more-open #btn-export { order: 11; }
   body.doc .bar { gap: 8px; }
   body.doc .bar .tabs a { padding: 5px 9px; }
   .more-btn[aria-expanded="true"] { background: var(--src-bg); border-color: var(--accent); }
@@ -471,7 +500,6 @@ body.doc h1 { font-size: var(--t-sm); font-weight: 500; color: var(--muted); }
       </button>
       <button class="btn more-btn" id="btn-more" type="button" aria-expanded="false" aria-label="その他の設定と操作" title="その他の設定と操作" data-i18n-aria="more.aria" data-i18n-title="more.aria" data-doc>⋯</button>
       <button class="btn" id="btn-export" type="button" hidden data-i18n="export" data-doc>Markdownで保存</button>
-      <span id="clear-zone" data-doc><button class="btn danger" id="btn-clear" type="button" data-i18n="clear">このタブを空にする</button></span>
     </div>
     <div id="notices"></div>
   </header>

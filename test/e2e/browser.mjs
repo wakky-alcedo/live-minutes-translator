@@ -82,11 +82,7 @@ const path = await dl.path();
 const md = (await import("node:fs")).readFileSync(path, "utf8");
 ok(dl.suggestedFilename() === "議事録-ja.md" && md.startsWith("# 定例会議\n\n- 予算を確認する"), "markdown export: " + JSON.stringify(md.slice(0, 60)));
 
-// clear all (two-step)
-await B.click("#btn-clear");
-await B.click("text=削除する");
-await sleep(800);
-ok((await colText(A, "ja")).filter(t => t.trim()).length <= 1, "clear all reaches A");
+ok(!(await A.$("#btn-clear")), "there is no button to empty a tab");
 
 // inline formatting: Ctrl+B / I / Shift+X / ` / K (the portfolio editor's keys)
 {
@@ -272,9 +268,7 @@ ok((await colText(A, "ja")).filter(t => t.trim()).length <= 1, "clear all reache
   ok(u.lang === "zh-Hans" && u.title.endsWith("三语会议纪要") && u.all === "三语并列" && u.help === "写法" && /行/.test(u.sum) && u.dark === "深色", "switch to Chinese without reload " + JSON.stringify(u));
   await p.reload(); await p.waitForSelector("#summary b");
   ok((await ui(p)).sel === "zh" && (await ui(p)).all === "三语并列", "Chinese choice kept after reload");
-  await p.click("#btn-clear");
-  ok((await p.textContent("#clear-zone")).includes("删除") && (await p.textContent("#clear-zone")).includes("取消"), "confirm buttons follow the UI language");
-  await p.click("#clear-zone >> text=取消");
+  ok((await p.textContent("#btn-hist")).includes("版本历史"), "buttons follow the UI language");
   await c.close();
   [c, p] = await page("zh-CN");
   ok((await ui(p)).title.endsWith("三语会议纪要"), "Chinese browser: Chinese UI");

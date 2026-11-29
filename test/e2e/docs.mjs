@@ -179,6 +179,32 @@ await sleep(800);
 ok((await A.$$("#tablist .tab")).length === 1, "the tab is gone");
 ok(new URL(B.url()).hash.startsWith("#/" + tab1), "B was moved to the remaining tab");
 
+// 11b. the toolbar over selected text: colour, highlight
+await A.click("#sheets .ed");
+await A.keyboard.press("Control+End");
+await A.keyboard.press("Enter");
+await A.keyboard.type("予算は来週まで");
+for (let i = 0; i < 5; i++) await A.keyboard.press("ArrowLeft");
+for (let i = 0; i < 2; i++) await A.keyboard.press("Shift+ArrowLeft");
+await sleep(200);
+ok(await A.isVisible(".fmtbar"), "selecting text shows the toolbar");
+await A.click(".fmtbar .sw.c-red");
+await sleep(150);
+const colored = (await lines(A)).at(-1);
+ok(colored === "[予算]{.red}は来週まで", "the red dot colours the selection: " + colored);
+await A.click(".fmtbar .sw.c-blue");
+ok((await lines(A)).at(-1) === "[予算]{.blue}は来週まで", "another dot changes the colour");
+await A.keyboard.press("Control+Shift+H");
+ok((await lines(A)).at(-1) === "[==予算==]{.blue}は来週まで", "Ctrl+Shift+H highlights: " + (await lines(A)).at(-1));
+await A.keyboard.press("End");
+await A.keyboard.press("Enter");
+await sleep(600);
+const shown = await A.$eval("#sheets .ed .blk:nth-last-child(2)", d => { const c = d.querySelector(".il-color"); const m = d.querySelector(".il-mark"); return { color: c && getComputedStyle(c).color, mark: !!m, text: d.innerText }; });
+ok(shown.color === "rgb(26, 102, 210)" && shown.mark && shown.text.trim() === "予算は来週まで", "shown blue and highlighted, marks hidden: " + JSON.stringify(shown));
+ok((await B.$$("#sheets .il-color.c-blue")).length >= 1, "B sees the colour");
+await A.click("#sheets .ed .blk:last-child");
+ok(!(await A.isVisible(".fmtbar")), "no toolbar without a selection");
+
 // 12. trash: B goes back to the list; restore from the trash
 await A.click(".home-link");
 await A.waitForSelector("#home-list .docitem");
@@ -192,6 +218,39 @@ await A.click("#home-trash summary");
 await A.click("#home-trash-list .btn:not(.danger)");
 await sleep(600);
 ok((await A.$$eval("#home-list .docitem-title", s => s.map(x => x.textContent))).includes("第3回 定例"), "restored from the trash");
+
+// 12b. the list's menu: the usual actions
+await A.click("#home-list .docitem:first-child .doc-more");
+const items = await A.$$eval(".menu .menu-item", b => b.map(x => x.textContent));
+ok(JSON.stringify(items) === JSON.stringify(["開く", "新しいタブで開く", "名前を変更", "コピーを作成", "ダウンロード（Markdown）", "ゴミ箱へ移動"]), "menu items: " + JSON.stringify(items));
+await A.click(".menu >> text=コピーを作成");
+await sleep(600);
+let names = await A.$$eval("#home-list .docitem-title", s => s.map(x => x.textContent));
+ok(names.includes("第3回 定例 のコピー"), "a copy is listed: " + JSON.stringify(names));
+const copyRow = `#home-list .docitem:has(.docitem-title:text-is("第3回 定例 のコピー"))`;
+await A.click(`${copyRow} .doc-more`);
+await A.click(".menu >> text=名前を変更");
+await A.keyboard.press("Control+A");
+await A.keyboard.type("第4回 定例");
+await A.keyboard.press("Enter");
+await sleep(500);
+names = await A.$$eval("#home-list .docitem-title", s => s.map(x => x.textContent));
+ok(names.includes("第4回 定例") && names.includes("第3回 定例"), "renamed from the list: " + JSON.stringify(names));
+await A.click(`#home-list .docitem:has(.docitem-title:text-is("第4回 定例")) .doc-more`);
+const [dl] = await Promise.all([A.waitForEvent("download"), A.click(".menu >> text=ダウンロード（Markdown）")]);
+const md = (await import("node:fs")).readFileSync(await dl.path(), "utf8");
+ok(dl.suggestedFilename() === "第4回 定例-ja.md" && md.startsWith("# 議題") && md.includes('<span style="color:#1a73e8"><mark>予算</mark></span>'), "download: " + dl.suggestedFilename() + " " + JSON.stringify(md.slice(-80)));
+await A.click(`#home-list .docitem:has(.docitem-title:text-is("第4回 定例")) .doc-link`);
+await A.waitForSelector('#sheets .ed[contenteditable="true"]');
+const copied = (await lines(A)).find(s => s.includes("[日程](#"));
+const headId = await A.$eval("#outline .ol-item:nth-child(3)", li => li.dataset.id);
+ok(copied && copied.includes(`(#${headId})`), "links in the copy point to the copy's headings");
+await A.click(".home-link");
+await A.waitForSelector("#home-list .docitem");
+await A.click(`#home-list .docitem:has(.docitem-title:text-is("第3回 定例")) .doc-link`);
+await A.waitForSelector('#sheets .ed[contenteditable="true"]');
+await A.click(".home-link");
+await A.waitForSelector("#home-list .docitem");
 
 // 13. sidebar toggle is remembered
 await A.click("#home-list .doc-link");

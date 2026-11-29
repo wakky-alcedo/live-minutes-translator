@@ -111,7 +111,6 @@ export function connect(h) {
     call: (t, args = {}) => call({ ...args, t }),
     del: id => edit({ t: "delete", id }),
     retryAll: () => call({ t: "retryAll" }),
-    clearAll: () => call({ t: "clearAll" }),
     pending: id => outbox.has(id),
     pendingCount: () => outbox.size,
     state: () => state,

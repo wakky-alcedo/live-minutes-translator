@@ -1,7 +1,7 @@
 import { LANGS, ALL, parse, continuation, norm, textOf, verOf, lineOf, needsTranslation, imageOf, imageBody } from "./line.mjs";
 import { zip } from "./zip.mjs";
 import { connect } from "./sync.mjs";
-import { parseInline, toggleWrap, insertLink, linkUrlAt, headingTarget, headingLink, plainInline } from "./inline.mjs";
+import { parseInline, toggleWrap, insertLink, linkUrlAt, headingTarget, headingLink, plainInline, setColor, COLORS } from "./inline.mjs";
 import { t, uiLang, setUiLang, applyStatic } from "./i18n.mjs";
 import { h } from "./dom.mjs";
 
@@ -135,20 +135,24 @@ function renderBlock(div, text) {
   classify(div, p);
 }
 /* body -> text nodes and inline elements; the markers stay in the text (dimmed, hidden off the active line) */
-const INLINE_TAG = { strong: "strong", em: "em", del: "del", code: "code", link: "span" };
-function inlineNodes(body) {
+const INLINE_TAG = { strong: "strong", em: "em", del: "del", code: "code", link: "span", mark: "mark", color: "span" };
+/* the text inside a format is formatted too (**[赤]{.red}** is bold and red), except inside code */
+function inlineNodes(body, depth = 0) {
   return parseInline(body).map(tok => {
     if (tok.type === "text") return document.createTextNode(tok.text);
     const el = document.createElement(INLINE_TAG[tok.type]);
-    el.className = "il il-" + tok.type;
+    el.className = "il il-" + tok.type + (tok.color ? " c-" + tok.color : "");
     const target = tok.type === "link" ? headingTarget(tok.close.slice(2, -1)) : null;
     if (target) { el.classList.add("il-hlink"); el.dataset.target = target; el.title = t("hlink.open"); }
     else if (tok.type === "link") el.title = t("link.open");
     const mark = t => { const m = document.createElement("span"); m.className = "im"; m.textContent = t; return m; };
-    el.append(mark(tok.open), document.createTextNode(tok.inner), mark(tok.close));
+    const inner = tok.type === "code" || depth > 2 ? [document.createTextNode(tok.inner)] : inlineNodes(tok.inner, depth + 1);
+    el.append(mark(tok.open), ...inner, mark(tok.close));
     return el;
   });
 }
+/* colours in an exported file (the page itself uses theme-aware CSS colours) */
+const COLOR_HEX = { red: "#d93025", orange: "#e8710a", green: "#188038", blue: "#1a73e8", purple: "#9334e6" };
 
 /* an image line: its Markdown text (shown only while the line is active, so it can be deleted) and the image */
 function imageNodes(name, body) {
@@ -224,23 +228,29 @@ function selectionInfo(ed) {
 }
 
 /* Ctrl/Cmd + B, I, Shift+X, `, K (the portfolio editor's keys, same as Obsidian) */
-const FORMAT_KEYS = { b: "**", i: "*", x: "~~", "`": "`", k: "link" };
+const FORMAT_KEYS = { b: "**", i: "*", x: "~~", "`": "`", k: "link", h: "==" };
+const SHIFT_KEYS = new Set(["x", "h"]);
 function onFormatKey(ed, e) {
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return false;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const what = FORMAT_KEYS[k];
-  if (!what || (k === "x") !== e.shiftKey && k !== "`") return false;
+  if (!what || SHIFT_KEYS.has(k) !== e.shiftKey && k !== "`") return false;
   e.preventDefault();
+  applyFormat(ed, what);
+  return true;
+}
+/* what: a wrapper ("**", "*", "~~", "`", "=="), "link", or {color: name | null} */
+function applyFormat(ed, what) {
   const c = selectionInfo(ed);
-  if (!c) return true;
+  if (!c) return;
   const text = norm(c.div.textContent);
   const pre = parse(text).pre.length;
   const a = Math.max(pre, c.a), b = Math.max(a, c.b);          // never wrap the line marker
-  const r = what === "link" ? insertLink(text, a, b) : toggleWrap(text, a, b, what);
+  const r = what === "link" ? insertLink(text, a, b) : typeof what === "object" ? setColor(text, a, b, what.color) : toggleWrap(text, a, b, what);
+  if (r.text === text) return;
   renderBlock(c.div, r.text);
   placeSelection(c.div, r.a, r.b);
   changed(ed);
-  return true;
 }
 
 /* Ctrl+click (⌘+click on a Mac) on a [text](url) link opens it in a new tab.
@@ -760,6 +770,60 @@ function renderSummary() {
   if (unsent) span(t("sum.unsent", unsent), "pending");
 }
 
+/* ---------- the toolbar over selected text (bold … link, text colour, highlight) ----------
+   Shown while text inside one line is selected; on touch screens below the selection, out of the
+   way of the system's own menu. Pressing it keeps the selection (mousedown is cancelled), and the
+   selection it was shown for is put back first in case the browser dropped it. */
+let fmtFor = null;                 // {lang, id, a, b}: the selection the bar was shown for
+const fmtBtn = (label, cls, what, content) => h("button", { type: "button", class: "fmt-btn " + cls, title: label, "aria-label": label,
+  onclick: () => { const x = fmtTarget(true); if (x) { applyFormat(x.ed, what); placeFmt(); } } }, content);
+const $fmt = h("div", { class: "fmtbar", role: "toolbar", hidden: true, onmousedown: e => e.preventDefault() });
+function buildFmt() {
+  $fmt.setAttribute("aria-label", t("fmt.aria"));
+  $fmt.replaceChildren(
+    fmtBtn(t("fmt.bold"), "b", "**", "B"), fmtBtn(t("fmt.italic"), "i", "*", "I"), fmtBtn(t("fmt.strike"), "s", "~~", "S"),
+    fmtBtn(t("fmt.code"), "code", "`", "</>"), fmtBtn(t("fmt.link"), "lnk", "link", linkIcon()),
+    h("span", { class: "fmt-sep" }),
+    ...COLORS.map(c => fmtBtn(t("fmt.color", t("color." + c)), "sw c-" + c, { color: c }, h("span", { class: "sw-dot" }))),
+    fmtBtn(t("fmt.noColor"), "sw none", { color: null }, h("span", { class: "sw-dot" })),
+    h("span", { class: "fmt-sep" }),
+    fmtBtn(t("fmt.mark"), "mk", "==", h("span", { class: "mk-ico", text: "A" })));
+}
+buildFmt();
+document.body.append($fmt);
+function fmtTarget(restore = false) {
+  if (composing || hist.open || mode !== "doc") return null;
+  const n = getSelection().anchorNode;
+  let ed = n && editors().find(e => e.contains(n));
+  let c = ed && selectionInfo(ed);
+  if ((!c || c.a === c.b) && restore && fmtFor) {               // the tap dropped the selection: put it back
+    ed = editors().find(e => e.dataset.lang === fmtFor.lang);
+    const div = ed && [...ed.children].find(d => d.dataset.id === fmtFor.id);
+    if (div) { ed.focus({ preventScroll: true }); placeSelection(div, fmtFor.a, fmtFor.b); c = selectionInfo(ed); }
+  }
+  if (!ed || ed.contentEditable !== "true" || !c || c.a === c.b) return null;
+  if (imageOf(parse(norm(c.div.textContent)).body)) return null;
+  return { ed, c };
+}
+function placeFmt() {
+  const x = fmtTarget();
+  if (!x) { $fmt.hidden = true; return; }
+  fmtFor = { lang: x.ed.dataset.lang, id: x.c.div.dataset.id, a: x.c.a, b: x.c.b };
+  $fmt.hidden = false;
+  const r = getSelection().getRangeAt(0).getBoundingClientRect();
+  const headH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--head-h")) || 0;
+  const w = $fmt.offsetWidth, hh = $fmt.offsetHeight;
+  let top = matchMedia("(pointer: coarse)").matches ? r.bottom + 12 : r.top - hh - 8;
+  if (top < headH + 4) top = r.bottom + 8;
+  $fmt.style.top = Math.min(top, innerHeight - hh - 8) + "px";
+  $fmt.style.left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + "px";
+}
+let fmtQueued = false;
+const fmtSoon = () => { if (!fmtQueued) { fmtQueued = true; requestAnimationFrame(() => { fmtQueued = false; placeFmt(); }); } };
+document.addEventListener("selectionchange", fmtSoon);
+window.addEventListener("scroll", fmtSoon, { passive: true });
+document.addEventListener("compositionend", fmtSoon);
+
 /* ---------- jumping to a heading ---------- */
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 function divsOf(id) { return editors().map(ed => [...ed.children].find(d => d.dataset.id === id)).filter(Boolean); }
@@ -925,6 +989,7 @@ let openMenu = null;
 function menu(anchor, items) {
   closeMenu();
   const box = h("div", { class: "menu", role: "menu" }, items.filter(Boolean).map(it => {
+    if (it.sep) return h("div", { class: "menu-sep", role: "separator" });
     const b = h("button", { type: "button", role: "menuitem", class: "menu-item" + (it.danger ? " danger" : ""), text: it.label, disabled: !!it.disabled });
     b.onclick = e => {
       e.stopPropagation();
@@ -1048,7 +1113,7 @@ const fmtDate = ms => {
 async function loadTrash() {
   if (!sync || sync.state() !== "open") return;
   const r = await sync.call("docs");
-  if (r.ok) { trash = r.data.trash; trashDays = r.data.trashDays || 30; if (mode === "home") renderHome(); }
+  if (r.ok) { docs = r.data.docs; trash = r.data.trash; trashDays = r.data.trashDays || 30; if (mode === "home") renderHome(); }   // fresh line counts and times too
 }
 const $q = document.getElementById("home-q");
 $q.addEventListener("input", () => renderHome());
@@ -1059,26 +1124,56 @@ async function newDoc() {
   focusTitle = true;
   goTab(r.data.tab);
 }
+/* rename from the list: the row becomes a text field (Enter saves, Esc cancels) */
+function renameDoc(d, link) {
+  const input = h("input", { class: "doc-rename", value: d.title, maxLength: 100, "aria-label": t("doc.title.aria") });
+  let done = false;
+  const finish = async ok => {
+    if (done) return; done = true;
+    const v = input.value.trim();
+    input.replaceWith(link);
+    if (ok && v && v !== d.title) {
+      link.querySelector(".docitem-title").textContent = v;
+      const r = await sync.call("docRename", { doc: d.id, title: v });
+      if (!r.ok) callFailed(r);
+    }
+    renderHome();
+  };
+  input.addEventListener("keydown", e => { if (e.isComposing) return; if (e.key === "Enter") { e.preventDefault(); finish(true); } if (e.key === "Escape") finish(false); });
+  input.addEventListener("blur", () => finish(true));
+  link.replaceWith(input);
+  input.focus(); input.select();
+}
 function renderHome() {
   if (mode !== "home") return;
+  if (document.querySelector("#home-list .doc-rename")) return;    // someone is renaming: keep the field
   const q = $q.value.trim().toLowerCase();
   const shown = docs.filter(d => !q || d.title.toLowerCase().includes(q) || d.tabs.some(x => x.title.toLowerCase().includes(q)));
   const list = document.getElementById("home-list");
   list.replaceChildren(...(shown.length ? shown.map(d => {
     const tab = d.tabs.find(x => x.id === last.byDoc[d.id])?.id || d.tabs[0]?.id;
+    const href = tab ? tabHref(tab) : "#/";
     const more = h("button", { type: "button", class: "icon doc-more", text: "⋯", "aria-label": t("doc.menu", d.title), title: t("doc.menu", d.title),
       onclick: e => { e.preventDefault(); e.stopPropagation(); menu(more, [
+        { label: t("doc.open"), fn: () => { location.hash = href; } },
+        { label: t("doc.openNew"), fn: () => window.open(location.pathname + location.search + href, "_blank", "noopener") },
+        { label: t("doc.rename"), fn: () => renameDoc(d, link) },
+        { label: t("doc.copy"), fn: async () => {
+          const r = await sync.call("docCopy", { doc: d.id, title: t("doc.copyOf", d.title) });
+          if (!r.ok) callFailed(r); else flashNotice("copy", t("doc.copied", d.title));
+        } },
+        { label: t("doc.download"), fn: () => downloadDoc(d.id) },
+        { sep: true },
         { label: t("doc.trash"), danger: true, confirm: t("doc.trashAsk"), fn: async () => {
           const r = await sync.call("docTrash", { doc: d.id });
           if (!r.ok) callFailed(r); else loadTrash();
         } },
       ]); } });
-    return h("li", { class: "docitem" },
-      h("a", { class: "doc-link", href: tab ? tabHref(tab) : "#/" },
+    const link = h("a", { class: "doc-link", href },
         h("span", { class: "doc-ico", "aria-hidden": "true" }),
         h("span", { class: "doc-main" }, h("span", { class: "docitem-title", text: d.title }),
-          h("span", { class: "doc-meta", text: [t("doc.updated", fmtDate(d.updated)), t("doc.tabs", d.tabs.length), t("doc.lines", d.lines)].join(" · ") }))),
-      more);
+          h("span", { class: "doc-meta", text: [t("doc.updated", fmtDate(d.updated)), t("doc.tabs", d.tabs.length), t("doc.lines", d.lines)].join(" · ") })));
+    return h("li", { class: "docitem", dataset: { docid: d.id } }, link, more);
   }) : [h("li", { class: "doc-none", text: docs.length ? t("home.none") : t("home.empty") })]));
 
   const tbox = document.getElementById("home-trash");
@@ -1406,17 +1501,30 @@ window.addEventListener("resize", caretsSoon);
 /* ---------- export ---------- */
 /* GitHub-style anchor for a heading, so links to headings still work in the exported file */
 const slug = s => s.toLowerCase().trim().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
-function markdownFor(lang) {
+/* one line for the exported file: colours and highlights become HTML, which most Markdown viewers show */
+function exportLine(text) {
+  const p = parse(text);
+  if (imageOf(p.body)) return text;
+  const conv = (body, depth = 0) => parseInline(body).map(tok => {
+    if (tok.type === "text") return tok.text;
+    const inner = tok.type === "code" || depth > 2 ? tok.inner : conv(tok.inner, depth + 1);
+    return tok.type === "color" ? `<span style="color:${COLOR_HEX[tok.color]}">${inner}</span>`
+      : tok.type === "mark" ? `<mark>${inner}</mark>`
+      : tok.open + inner + tok.close;
+  }).join("");
+  return p.pre + conv(p.body);
+}
+function markdownFor(lang, rows = blocks) {
   const anchors = new Map(), used = new Map();
-  for (const b of blocks) {
+  for (const b of rows) {
     const p = parse(lineOf(b.d, lang));
     if (!p.kind.startsWith("h")) continue;
     const base = slug(plainInline(p.body)) || "section";
     const n = used.get(base) || 0; used.set(base, n + 1);
     anchors.set(b.id, n ? `${base}-${n}` : base);
   }
-  const lines = blocks.map(b => lineOf(b.d, lang)).filter(t => t.trim())
-    .map(s => s.replace(/\]\(#([a-z0-9]{6,40})\)/g, (m, id) => anchors.has(id) ? `](#${anchors.get(id)})` : m));
+  const lines = rows.map(b => lineOf(b.d, lang)).filter(t => t.trim())
+    .map(s => exportLine(s).replace(/\]\(#([a-z0-9]{6,40})\)/g, (m, id) => anchors.has(id) ? `](#${anchors.get(id)})` : m));
   let out = "";
   lines.forEach((t, i) => {
     if (i) {
@@ -1429,22 +1537,22 @@ function markdownFor(lang) {
   return out + "\n";
 }
 const fileSafe = s => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim().slice(0, 80) || "minutes";
-/* .md alone, or a .zip with the .md and an img/ folder when the exported text has images */
-document.getElementById("btn-export").onclick = async () => {
-  const cols = columns();
-  const data = cols.length > 1
-    ? cols.map(l => `<!-- ${LANGS[l].label} -->\n\n` + markdownFor(l)).join("\n---\n\n")
-    : markdownFor(cols[0]);
-  const d = docOf(curDoc), tb = d?.tabs.find(x => x.id === curTab);
-  const name0 = d ? fileSafe(d.tabs.length > 1 ? `${d.title}-${tb?.title || ""}` : d.title) : "minutes";
-  const base = cols.length > 1 ? `${name0}-ja-en-zh` : `${name0}-${cols[0]}`;
-  const imgs = [...new Set(blocks.flatMap(b => cols.map(l => imageOf(textOf(b.d, l))).filter(Boolean)))];
-  let blob = new Blob([data], { type: "text/markdown;charset=utf-8" }), name = base + ".md";
-  if (imgs.length) {
-    const btn = document.getElementById("btn-export");
-    btn.disabled = true;
+/* tabs: [{title, lines}] -> one .md (one tab, no images), or a .zip with a .md per tab and an img/ folder */
+async function download(title, tabs, cols, btn) {
+  const text = rows => cols.length > 1
+    ? cols.map(l => `<!-- ${LANGS[l].label} -->\n\n` + markdownFor(l, rows)).join("\n---\n\n")
+    : markdownFor(cols[0], rows);
+  const suffix = cols.length > 1 ? "ja-en-zh" : cols[0];
+  const base = `${fileSafe(title)}-${suffix}`;
+  const imgs = [...new Set(tabs.flatMap(x => x.lines.flatMap(b => cols.map(l => imageOf(textOf(b.d, l))).filter(Boolean))))];
+  let blob, name;
+  if (tabs.length === 1 && !imgs.length) {
+    blob = new Blob([text(tabs[0].lines)], { type: "text/markdown;charset=utf-8" }); name = base + ".md";
+  } else {
+    if (btn) btn.disabled = true;
     try {
-      const files = [{ name: base + ".md", data: new TextEncoder().encode(data) }];
+      const pad = String(tabs.length).length;
+      const files = tabs.map((x, i) => ({ name: tabs.length === 1 ? base + ".md" : `${String(i + 1).padStart(pad, "0")}-${fileSafe(x.title)}-${suffix}.md`, data: new TextEncoder().encode(text(x.lines)) }));
       for (const n of imgs) {
         const r = await fetch("img/" + n, { credentials: "same-origin", redirect: "manual" });
         if (!r.ok) throw new Error("img");
@@ -1454,7 +1562,7 @@ document.getElementById("btn-export").onclick = async () => {
     } catch {
       flashNotice("export", t("err.img_export"), "err", 8000);
       return;
-    } finally { btn.disabled = false; }
+    } finally { if (btn) btn.disabled = false; }
   }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -1463,32 +1571,20 @@ document.getElementById("btn-export").onclick = async () => {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
+/* in a document: the open tab, in the languages on screen */
+document.getElementById("btn-export").onclick = e => {
+  const d = docOf(curDoc), tb = d?.tabs.find(x => x.id === curTab);
+  const title = d ? (d.tabs.length > 1 ? `${d.title}-${tb?.title || ""}` : d.title) : "minutes";
+  download(title, [{ title: tb?.title || "", lines: blocks }], columns(), e.currentTarget);
 };
-
-/* ---------- clear the tab (two-step) ---------- */
-function resetClear() {
-  const zone = document.getElementById("clear-zone");
-  const b = document.createElement("button");
-  b.className = "btn danger"; b.type = "button"; b.id = "btn-clear"; b.textContent = t("clear");
-  b.onclick = askClear;
-  zone.replaceChildren(b);
+/* from the document list: every tab, in the language last used (all three when that was the 3-language view) */
+async function downloadDoc(id) {
+  const r = await sync.call("docData", { doc: id });
+  if (!r.ok) return callFailed(r);
+  const v = settings.view;
+  download(r.data.title, r.data.tabs, v === "all" ? ALL : [v]);
 }
-function askClear() {
-  const zone = document.getElementById("clear-zone");
-  const q = document.createElement("span"); q.style.fontSize = "var(--t-sm)"; q.textContent = t("clear.ask", blocks.length);
-  const yes = document.createElement("button"); yes.className = "btn danger"; yes.type = "button"; yes.textContent = t("clear.yes");
-  const no = document.createElement("button"); no.className = "btn"; no.type = "button"; no.textContent = t("clear.no");
-  yes.onclick = async () => {
-    yes.disabled = no.disabled = true;
-    const r = await sync.clearAll();
-    if (!r.ok) notice("clear", t("clear.failed"), "err");
-    else notice("clear", null);
-    resetClear();
-  };
-  no.onclick = resetClear;
-  zone.replaceChildren(q, yes, " ", no);
-}
-document.getElementById("btn-clear").onclick = askClear;
 
 /* ---------- the whole page ---------- */
 function renderAll() {
@@ -1523,8 +1619,8 @@ $ui.onchange = () => {
   applyStatic();
   for (const ed of editors()) ed.setAttribute("aria-label", t("ed.aria", ed.dataset.lang));
   for (const ed of editors()) for (const d of ed.children) applyStatus(ed, d);
-  resetClear();
   connState(lastConn);
+  buildFmt();
   renderAll();
   if (hist.open) { $hist.replaceChildren(); renderHist(); renderPreview(); }
 };
