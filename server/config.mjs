@@ -51,6 +51,11 @@ export function loadConfig() {
       maxImageBytes: int("MAX_IMAGE_MB", 5) * 1024 * 1024,         // one pasted image
       maxImageTotalBytes: int("MAX_IMAGE_TOTAL_MB", 2048) * 1024 * 1024,
       imagesPerMin: int("IMAGES_PER_MIN", 30),        // uploads per person per minute
+      maxDocs: int("MAX_DOCS", 500),
+      maxTabsPerDoc: int("MAX_TABS_PER_DOC", 50),
+      keepVersions: int("KEEP_VERSIONS", 200),        // automatic versions kept per document (named ones are always kept)
+      versionQuietMs: int("VERSION_QUIET_SEC", 120) * 1000,   // a version is saved once editing pauses this long
+      versionMaxMs: int("VERSION_MAX_SEC", 600) * 1000,       // and at least this often while editing goes on
     },
 
     logSalt: env("LOG_SALT", "change-me"),

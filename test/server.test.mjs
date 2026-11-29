@@ -119,8 +119,9 @@ test("sync and translation over WebSocket", async () => {
   const a = await openWs(wsUrl(), await h("alice"));
   const b = await openWs(wsUrl(), await h("bob"));
   assert.equal(a.status, 101);
-  await until(() => a.msgs.length && b.msgs.length);
-  assert.equal(a.msgs[0].t, "snapshot");
+  await until(() => a.msgs.length > 1 && b.msgs.length > 1);
+  assert.equal(a.msgs[0].t, "docs");
+  assert.equal(a.msgs[1].t, "snapshot");
 
   a.ws.send(JSON.stringify({ t: "commit", rid: "1", id: "line0001", lang: "ja", text: "- 予算を確認する", order: 1 }));
   await until(() => b.msgs.some(m => m.t === "upsert" && m.d.en?.ver === m.d.ver));

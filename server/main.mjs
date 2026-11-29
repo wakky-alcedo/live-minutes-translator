@@ -24,19 +24,19 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
     console.log(JSON.stringify(r));
   };
 
-  const store = openStore(cfg.dataDir);
+  const store = openStore(cfg.dataDir, { keepVersions: cfg.limits.keepVersions || 200 });
   const translator = tr || await makeTranslator(cfg, log);
   let queue;
   const L = cfg.limits;
   const images = openImages(cfg.dataDir, { maxBytes: L.maxImageBytes, maxTotalBytes: L.maxImageTotalBytes, ratePerMin: L.imagesPerMin, graceMs: L.imageGraceMs });
   L.maxImageBytes = images.maxBytes;
-  const sweep = () => { try { const n = images.sweep(store.list()); if (n) log({ ev: "img_sweep", removed: n }); } catch (e) { log({ ev: "img_sweep_error", err: String(e?.message || e) }); } };
+  const sweep = () => { try { const n = images.sweep(store.list(), { keep: store.versionImages() }); if (n) log({ ev: "img_sweep", removed: n }); } catch (e) { log({ ev: "img_sweep_error", err: String(e?.message || e) }); } };
   sweep();
   const sweepTimer = setInterval(sweep, 60 * 60_000); sweepTimer.unref();
   const hub = makeHub({ store, getQueue: () => queue, limits: cfg.limits, onClear: sweep, log });
   const ready = typeof translator.warmup === "function" ? translator.warmup({ log }) : null;   // lines wait until the model is loaded
   queue = makeQueue({ store, translator, limits: cfg.limits, ready, onStatus: hub.onStatus, onUpdate: hub.onUpdate, log });
-  for (const r of store.list()) if (needsTranslation(r.d)) queue.enqueue(r.id, "system");   // resume after a restart
+  for (const r of store.list()) if (needsTranslation(r.d) && store.liveTab(store.tabOf(r.id))) queue.enqueue(r.id, "system");   // resume after a restart
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   const servers = [];
@@ -55,7 +55,7 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
       let ident;
       try { ident = await verify(req.headers); }
       catch { return reject(socket, 401); }
-      wss.handleUpgrade(req, socket, head, ws => { log({ ev: "ws_open", user: ident.sub }); hub.attach(ws, ident); });
+      wss.handleUpgrade(req, socket, head, ws => { log({ ev: "ws_open", user: ident.sub }); hub.attach(ws, ident, wsOpts(req)); });
     });
     servers.push(await listen(server, cfg.port));
   }
@@ -72,7 +72,7 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
       if (!ident) return reject(socket, 401);
       if (pathOf(req) !== "/ws") return reject(socket, 404);
       if (!originIs(req.headers, ts.hostname)) { log({ ev: "ws_bad_origin" }); return reject(socket, 403); }
-      wss.handleUpgrade(req, socket, head, ws => { log({ ev: "ws_open", user: ident.sub }); hub.attach(ws, ident); });
+      wss.handleUpgrade(req, socket, head, ws => { log({ ev: "ws_open", user: ident.sub }); hub.attach(ws, ident, wsOpts(req)); });
     });
     servers.push(await listen(server, ts.port));
   }
@@ -88,7 +88,7 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
       if (viaCloudflare(req.headers)) return reject(socket, 401);
       if (pathOf(req) !== "/ws") return reject(socket, 404);
       if (!devOrigins.has(req.headers.origin)) return reject(socket, 403);
-      wss.handleUpgrade(req, socket, head, ws => hub.attach(ws, devIdent(req)));
+      wss.handleUpgrade(req, socket, head, ws => hub.attach(ws, devIdent(req), wsOpts(req)));
     });
     servers.push(await listen(server, cfg.dev.port));
     const p = server.address().port;
@@ -152,7 +152,7 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
   async function close() {
     clearInterval(sweepTimer);
     hub.stop();
-    for (const ws of hub.clients) ws.terminate();
+    for (const ws of hub.clients()) ws.terminate();
     await Promise.all(servers.map(s => new Promise(r => s.close(r))));
     store.close();
   }
@@ -160,6 +160,7 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
   return { servers, store, images, queue, hub, close, ports: servers.map(s => s.address().port) };
 }
 
+const wsOpts = req => { try { return { tab: new URL(req.url, "http://x").searchParams.get("tab") || null }; } catch { return {}; } };
 const pathOf = req => { try { return new URL(req.url, "http://x").pathname; } catch { return ""; } };
 
 const SEC_HEADERS = {

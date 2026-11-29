@@ -64,8 +64,8 @@ export function openImages(dataDir, { maxBytes = 5 * 1024 * 1024, maxTotalBytes 
   }
 
   /* remove files that no line refers to, once they are older than the grace period */
-  function sweep(rows, now = Date.now()) {
-    const used = new Set();
+  function sweep(rows, { keep = new Set(), now = Date.now() } = {}) {
+    const used = new Set(keep);
     for (const r of rows) for (const l of ALL) { const m = imageOf(textOf(r.d, l)); if (m) used.add(m); }
     let removed = 0;
     if (!dir) { for (const n of [...mem.keys()]) if (!used.has(n) && graceMs <= 0) { mem.delete(n); removed++; } return removed; }
