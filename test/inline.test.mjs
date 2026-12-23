@@ -1,75 +1,75 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseInline, toggleWrap, insertLink, linkUrlAt, openableUrl } from "../public/inline.mjs";
-import { cleanLine, acceptable } from "../server/llm/parse.mjs";
+import { parseInline, toRuns, fromRuns, tidyRuns, plainInline, openableUrl, headingLink, headingTarget } from "../public/inline.mjs";
+import { parse, numbering, renumber } from "../public/line.mjs";
+import { cleanLine, acceptable, untranslated } from "../server/llm/parse.mjs";
+import { split, join } from "../server/llm/split.mjs";
 
 const back = toks => toks.map(t => t.type === "text" ? t.text : t.open + t.inner + t.close).join("");
+const kinds = s => parseInline(s).filter(x => x.type !== "text").map(x => [x.type, x.inner]);
 
 test("parseInline: kinds, and the raw text survives", () => {
-  const s = "**予算**と*案*、~~月曜~~、`npm test`、[議事録](https://example.com/a)";
-  const t = parseInline(s);
-  assert.deepEqual(t.filter(x => x.type !== "text").map(x => [x.type, x.inner]),
-    [["strong", "予算"], ["em", "案"], ["del", "月曜"], ["code", "npm test"], ["link", "議事録"]]);
-  assert.equal(back(t), s);
-  for (const plain of ["2*3*4 ではない * x *", "****", "**", "a ** b", "`", "[x]", "[x] (y)", "~~ ~~"]) {
-    assert.equal(back(parseInline(plain)), plain, plain);
+  const s = "**予算**と*案*、~~月曜~~、`npm test`、[議事録](https://example.com/a)、[赤]{.red}、==印==";
+  assert.deepEqual(kinds(s), [["strong", "予算"], ["em", "案"], ["del", "月曜"], ["code", "npm test"], ["link", "議事録"], ["color", "赤"], ["mark", "印"]]);
+  for (const x of [s, "2*3*4 ではない * x *", "****", "**", "a ** b", "`", "[x]", "[x] (y)", "~~ ~~", "a == b", "[x]{.pink}", "[x]{.red"]) assert.equal(back(parseInline(x)), x, x);
+  assert.deepEqual(kinds("****"), []);
+  assert.deepEqual(kinds("`**x**`"), [["code", "**x**"]]);
+  assert.deepEqual(kinds("**a** b **c**"), [["strong", "a"], ["strong", "c"]], "two bold words, not one long one");
+  assert.deepEqual(kinds("***x***"), [["strong", "*x*"]]);
+  assert.deepEqual(kinds("**a *b***"), [["strong", "a *b*"]]);
+  assert.deepEqual(kinds("[[x](u)]{.red}"), [["color", "[x](u)"]]);
+});
+
+test("toRuns / fromRuns: formatted text and back", () => {
+  const S = { type: "strong" }, E = { type: "em" }, R = { type: "color", color: "red" }, L = { type: "link", href: "https://x.jp" }, C = { type: "code" };
+  assert.deepEqual(toRuns("**[予算]{.red}**は"), [{ text: "予算", marks: [S, R] }, { text: "は", marks: [] }]);
+  assert.equal(fromRuns([{ text: "予算", marks: [S, R] }, { text: "は", marks: [] }]), "[**予算**]{.red}は");
+  assert.equal(fromRuns([{ text: "a ", marks: [S] }, { text: "b", marks: [] }]), "**a** b", "spaces stay outside the markers");
+  assert.equal(fromRuns([{ text: "太", marks: [S] }, { text: "字", marks: [S, E] }]), "**太*字***");
+  assert.equal(fromRuns([{ text: "赤", marks: [R, L] }]), "[[赤]{.red}](https://x.jp)");
+  assert.equal(fromRuns([{ text: "x", marks: [C, S] }]), "**`x`**");
+  assert.equal(plainInline("**[太字の赤]{.red}** と ==印=="), "太字の赤 と 印");
+});
+
+test("no text is ever lost, whatever is formatted (random runs)", () => {
+  let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const marks = [{ type: "strong" }, { type: "em" }, { type: "del" }, { type: "mark" }, { type: "code" }, { type: "color", color: "blue" }, { type: "link", href: "https://x.jp" }];
+  for (let k = 0; k < 5000; k++) {
+    const runs = tidyRuns(Array.from({ length: 1 + Math.floor(rnd() * 4) }, () => ({ text: ["a", "予算", "b c", " x", "y "][Math.floor(rnd() * 5)], marks: marks.filter(() => rnd() < 0.25) })));
+    const s = fromRuns(runs);
+    assert.equal(toRuns(s).map(r => r.text).join(""), runs.map(r => r.text).join(""), s);
+    assert.equal(fromRuns(toRuns(s)), fromRuns(toRuns(fromRuns(toRuns(s)))), "stable: " + s);
   }
-  assert.deepEqual(parseInline("****").map(x => x.type), ["text"]);
-  assert.deepEqual(parseInline("`**x**`").map(x => x.type), ["code"]);         // no formatting inside code
 });
 
-test("toggleWrap: wrap, unwrap from outside and inside, empty selection", () => {
-  assert.deepEqual(toggleWrap("予算を確認", 0, 2, "**"), { text: "**予算**を確認", a: 2, b: 4 });
-  assert.deepEqual(toggleWrap("**予算**を確認", 2, 4, "**"), { text: "予算を確認", a: 0, b: 2 });
-  assert.deepEqual(toggleWrap("**予算**を確認", 0, 6, "**"), { text: "予算を確認", a: 0, b: 2 });
-  assert.deepEqual(toggleWrap("ab", 1, 1, "**"), { text: "a****b", a: 3, b: 3 });
-  // italic inside bold wraps instead of eating the bold marker
-  assert.deepEqual(toggleWrap("**予算**", 2, 4, "*"), { text: "***予算***", a: 3, b: 5 });
-  assert.deepEqual(toggleWrap("- 月曜", 2, 4, "~~"), { text: "- ~~月曜~~", a: 4, b: 6 });
+test("lines: checkboxes, and numbers count up per level", () => {
+  assert.deepEqual([parse("- [ ] a").kind, parse("  - [x] b").kind, parse("- a").kind, parse("    1. c").lvl], ["task", "task", "ul", 2]);
+  const n = numbering([["ol", 0, 1], ["ol", 0, 1], ["ol", 1, 1], ["ol", 1, 5], ["ol", 0, 1], ["ul", 1], ["ol", 0, 1], ["p", 0], ["ol", 0, 3]].map(([kind, lvl, num]) => ({ kind, lvl, num })));
+  assert.deepEqual(n, [1, 2, 1, 2, 3, null, 4, null, 3]);
+  assert.deepEqual(renumber(["1. a", "1. b", "  1. c", "1. d", "x"]), ["1. a", "2. b", "  1. c", "3. d", "x"]);
 });
 
-test("insertLink", () => {
-  assert.deepEqual(insertLink("議事録を見る", 0, 3), { text: "[議事録]()を見る", a: 6, b: 6 });
-  assert.deepEqual(insertLink("see https://x.jp/a", 4, 18), { text: "see [](https://x.jp/a)", a: 5, b: 5 });
+test("long lines are split at sentence ends, never inside a format, and nothing is lost", () => {
+  const s = "本日の会議では、来期の予算について話し合いました。".repeat(4) + "**" + "太字の長い文です。".repeat(3) + "**[資料](https://x.jp/a.b)を参照してください。" + "次回は金曜日です。".repeat(8);
+  const p = split(s);
+  assert.ok(p.length > 2 && p.every(x => (x.text ?? x.lit).length <= 150));
+  assert.equal(p.map(x => x.text ?? x.lit).join(""), s);
+  assert.ok(p.some(x => x.text?.includes("[資料](https://x.jp/a.b)を参照してください。")), "a link stays with its sentence");
+  assert.deepEqual(split("短い行"), [{ text: "短い行" }]);
+  assert.equal(split("あ".repeat(1000)).map(x => x.text).join("").length, 1000);
+  assert.equal(join([{ out: "One." }, { out: "Two." }, { lit: "**" }, { out: "x" }, { lit: "**" }], "en"), "One. Two.**x**");
+  assert.equal(join([{ out: "一。" }, { out: "二。" }], "zh"), "一。二。");
 });
 
-test("translations keep inline markers through cleanLine and acceptable", () => {
+test("translations keep inline markers; an echo of the original is refused", () => {
   for (const [out, src] of [["Check the **budget**", "**予算**を確認する"], ["Run `npm test`", "`npm test` を実行する"],
     ["~~Monday~~ Wednesday", "~~月曜日~~水曜日"], ["Please see the [minutes](https://example.com).", "[議事録](https://example.com)を見てください"]]) {
     assert.equal(cleanLine(out, src), out);
     assert.ok(acceptable(out, src, { tgt: "en" }), out);
   }
-});
-
-test("linkUrlAt: the link under an offset, markers counted", () => {
-  const line = "- 詳細は[議事録](https://example.com/a)と[別](http://x.jp)へ";
-  assert.equal(linkUrlAt(line, 0), null);                       // on the list marker
-  assert.equal(linkUrlAt(line, 6), "https://example.com/a");    // on 議事録
-  assert.equal(linkUrlAt(line, line.indexOf("example")), "https://example.com/a");
-  assert.equal(linkUrlAt(line, line.indexOf("別")), "http://x.jp");
-  assert.equal(linkUrlAt(line, line.indexOf("と")), null);
-  assert.equal(linkUrlAt("**[太字のリンク](u)**", 3), "u");     // nested, as displayed
-  assert.equal(linkUrlAt("==[マーカー](w)==", 3), "w");
-  assert.equal(linkUrlAt("`[コード](u)`", 3), null);           // code stays code
-
-});
-
-test("colours and highlights: parsed, nested text kept, set / changed / removed", async () => {
-  const { setColor, plainInline } = await import("../public/inline.mjs");
-  const s = "[予算]{.red}は==重要==、[リンク](https://x.test)、[x]{.pink}";
-  const t = parseInline(s);
-  assert.deepEqual(t.filter(x => x.type !== "text").map(x => [x.type, x.inner, x.color]),
-    [["color", "予算", "red"], ["mark", "重要", undefined], ["link", "リンク", undefined]]);
-  assert.equal(back(t), s);
-  for (const plain of ["a == b", "====", "[x]{.red", "[x]{red}"]) assert.equal(back(parseInline(plain)), plain, plain);
-  assert.equal(plainInline("**[太字の赤]{.red}** と ==印=="), "太字の赤 と 印");
-  // wrap, recolour from inside or over the whole span, remove
-  assert.deepEqual(setColor("- 予算を確認", 2, 4, "red"), { text: "- [予算]{.red}を確認", a: 3, b: 5 });
-  assert.deepEqual(setColor("- [予算]{.red}を確認", 3, 5, "blue"), { text: "- [予算]{.blue}を確認", a: 3, b: 5 });
-  assert.deepEqual(setColor("- [予算]{.red}を確認", 2, 12, "green"), { text: "- [予算]{.green}を確認", a: 3, b: 5 });
-  assert.deepEqual(setColor("- [予算]{.red}を確認", 3, 4, null), { text: "- 予算を確認", a: 2, b: 4 });
-  assert.equal(setColor("a [b] c", 0, 5, "red").text, "a [b] c", "brackets in the selection: unchanged");
-  assert.equal(setColor("abc", 1, 1, "red").text, "abc", "nothing selected: unchanged");
+  assert.ok(untranslated("予算を確認する", "予算を確認する", "en"));
+  assert.ok(!untranslated("Sato (佐藤) will check", "佐藤が確認する", "en"));
+  assert.ok(!untranslated("OK", "OK", "ja"));
 });
 
 test("openableUrl: http(s) and mailto; a bare address means https", () => {
@@ -77,8 +77,7 @@ test("openableUrl: http(s) and mailto; a bare address means https", () => {
   assert.equal(openableUrl("alcedoworks.com"), "https://alcedoworks.com/");
   assert.equal(openableUrl("www.example.co.jp/x?y=1"), "https://www.example.co.jp/x?y=1");
   assert.equal(openableUrl("mailto:a@example.com"), "mailto:a@example.com");
-  assert.equal(openableUrl("javascript:alert(1)"), null);
-  assert.equal(openableUrl("#2tg86s35mx1yth2v"), null);
-  assert.equal(openableUrl(""), null);
-  assert.equal(openableUrl("メモ"), null);
+  for (const x of ["javascript:alert(1)", "#2tg86s35mx1yth2v", "", "メモ"]) assert.equal(openableUrl(x), null, x);
+  assert.equal(headingTarget("#2tg86s35mx1yth2v"), "2tg86s35mx1yth2v");
+  assert.equal(headingLink("[a] b", "abc1234"), "[a b](#abc1234)");
 });

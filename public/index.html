@@ -39,7 +39,7 @@ html, body { margin: 0; }
   --t-md: 1rem;
   --t-lg: 1.15rem;
   --gut: 18px;
-  --ind: 1.5em;
+  --ind: 2em;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -151,7 +151,7 @@ main { padding-block: 4px 60px; display: grid; gap: 18px; }
 }
 
 /* ---- editor ---- */
-.ed { outline: none; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1rem; line-height: 1.75; caret-color: var(--accent); }
+.ed { position: relative; outline: none; white-space: pre-wrap; white-space: break-spaces; font-variant-ligatures: none; padding-bottom: 1em; overflow-wrap: anywhere; font-size: 1rem; line-height: 1.75; caret-color: var(--accent); }
 .ed:lang(ja) { font-family: var(--f-ja); }
 .ed:lang(en) { font-family: var(--f-en); }
 .ed:lang(zh-Hans) { font-family: var(--f-zh); }
@@ -162,41 +162,52 @@ main { padding-block: 4px 60px; display: grid; gap: 18px; }
   background-repeat: no-repeat;
   border-radius: 3px;
 }
-.mk { color: var(--muted); }
-.blk:not(.active) > .mk:not(.keep) { display: none; }
-.im { color: var(--muted); font-weight: 400; font-style: normal; }
-.blk:not(.active) .im { display: none; }
-.imsrc { color: var(--muted); font-size: var(--t-sm); word-break: break-all; }
-.blk:not(.active) .imsrc { display: none; }
 .pimg { display: block; max-width: 100%; max-height: 70vh; height: auto; margin: 4px 0; border: 1px solid var(--line); border-radius: 6px; }
 .il-strong { font-weight: 600; }
 .il-em { font-style: italic; }
 .il-del { text-decoration: line-through; }
 .il-code { font-family: var(--f-mono); font-size: 0.92em; background: var(--src-bg); border-radius: 3px; padding: 0 3px; }
 .il-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-.il-link > .im:last-child { text-decoration: none; }
+.has-img.sel .pimg { outline: 3px solid var(--accent); outline-offset: 1px; }
+.ProseMirror-separator { display: inline !important; border: none !important; margin: 0 !important; width: 0 !important; height: 0 !important; }
 
 .blk.k-h1 { font-size: 1.55em; font-weight: 600; line-height: 1.35; margin-top: 0.6em; margin-bottom: 0.2em; }
 .blk.k-h2 { font-size: 1.25em; font-weight: 600; line-height: 1.4; margin-top: 0.8em; margin-bottom: 0.1em; }
 .blk.k-h3 { font-size: 1.05em; font-weight: 600; margin-top: 0.6em; }
 .blk.k-h1:first-child, .blk.k-h2:first-child, .blk.k-h3:first-child { margin-top: 0; }
 
-.blk.k-ul { padding-left: calc(var(--gut) + (var(--lvl, 0) + 1) * var(--ind)); }
-.blk.k-ul::before {
-  content: "•"; position: absolute; color: var(--muted);
-  left: calc(var(--gut) + var(--lvl, 0) * var(--ind) + 0.45em);
+/* lists: the text of every level starts --ind further in; the dot, number or box stands in front of it */
+.blk.k-ul, .blk.k-ol, .blk.k-task { padding-left: calc(var(--gut) + (var(--lvl, 0) + 1) * var(--ind)); }
+.blk.k-ul::before, .blk.k-task::before {
+  content: ""; position: absolute; box-sizing: border-box;
+  left: calc(var(--gut) + (var(--lvl, 0) + 1) * var(--ind) - 1.15em); top: calc(0.875em - 0.2em);
+  width: 0.4em; height: 0.4em; border-radius: 50%; background: currentColor;
 }
-.blk.k-ul.l1::before { content: "◦"; }
-.blk.k-ul.l2::before { content: "▪"; font-size: 0.8em; top: 0.15em; }
-.blk.k-ul.active { padding-left: calc(var(--gut) + var(--lvl, 0) * var(--ind) + 0.35em); }
-.blk.k-ul.active::before { display: none; }
-.blk.k-ol { padding-left: calc(var(--gut) + var(--lvl, 0) * var(--ind) + 0.35em); }
-.blk.k-ol > .mk { font-variant-numeric: tabular-nums; }
+.blk.k-ul.l1::before { background: none; border: 0.09em solid currentColor; }
+.blk.k-ul.l2::before { border-radius: 0; }
+.blk.k-ol::before {
+  content: attr(data-num) attr(data-delim); position: absolute; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums;
+  right: calc(100% - var(--gut) - (var(--lvl, 0) + 1) * var(--ind) + 0.5em);
+}
+.blk.k-task::before {
+  left: calc(var(--gut) + (var(--lvl, 0) + 1) * var(--ind) - 1.5em); top: calc(0.875em - 0.5em);
+  width: 1em; height: 1em; border-radius: 3px; background: none; border: 1.5px solid var(--muted); cursor: pointer;
+}
+.blk.k-task.done::before { background: var(--accent); border-color: var(--accent); }
+.blk.k-task.done::after {
+  content: ""; position: absolute; pointer-events: none; width: 0.3em; height: 0.58em; border: solid var(--surface); border-width: 0 2px 2px 0; transform: rotate(45deg);
+  left: calc(var(--gut) + (var(--lvl, 0) + 1) * var(--ind) - 1.16em); top: calc(0.875em - 0.38em);
+}
+.blk.k-task.done { color: var(--muted); }
 .blk.k-quote { color: var(--muted); padding-left: calc(var(--gut) + var(--lvl, 0) * var(--ind) + 0.9em); }
 .blk.k-quote::before {
   content: ""; position: absolute; top: 0.25em; bottom: 0.25em; width: 3px; border-radius: 2px;
   left: calc(var(--gut) + var(--lvl, 0) * var(--ind)); background: var(--line);
 }
+
+/* a translation being written, in a line that has none yet */
+.blk.partial::after { content: attr(data-ph); opacity: .8; }
+.blk.partial > br { display: none; }
 
 /* translation state: a dot in the left gutter, never a rule across the page */
 .blk.stale { background-image: radial-gradient(circle at 8px 0.85em, var(--warn) 0 3px, transparent 3.5px); }
@@ -209,6 +220,8 @@ main { padding-block: 4px 60px; display: grid; gap: 18px; }
 }
 
 .help { font-size: var(--t-sm); color: var(--muted); max-width: 78ch; display: grid; gap: 6px; }
+.help summary { cursor: pointer; }
+.help > div { display: grid; gap: 6px; margin-top: 8px; }
 .help h2 { font-size: var(--t-sm); font-weight: 600; color: var(--ink); margin: 0; }
 .help table { border-collapse: collapse; }
 .help td { padding: 2px 14px 2px 0; vertical-align: top; }
@@ -317,28 +330,54 @@ body.doc h1 { font-size: var(--t-sm); font-weight: 500; color: var(--muted); }
 .il-mark { background: #fff0a0; color: inherit; border-radius: 2px; padding: 0 1px; }
 :root[data-theme="dark"] .il-mark { background: #6b5800; }
 
-.fmtbar {
-  position: fixed; z-index: 45; display: flex; align-items: center; gap: 2px; padding: 4px;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .18);
+/* ---- toolbar ---- */
+.toolbar {
+  display: flex; align-items: center; gap: 1px; padding: 3px 6px; overflow-x: auto; scrollbar-width: none;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
 }
-.fmt-btn {
-  min-width: 30px; height: 30px; padding: 0 6px; border: 0; border-radius: 5px; background: none; cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center; font: 600 14px/1 var(--f-en); color: var(--ink);
+.toolbar::-webkit-scrollbar { display: none; }
+.tb-btn {
+  flex: none; min-width: 30px; height: 30px; padding: 0 6px; border: 0; border-radius: 5px; background: none; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; font: 600 14px/1 var(--f-en); color: var(--ink);
 }
-.fmt-btn:hover { background: var(--src-bg); }
-.fmt-btn.i { font-style: italic; font-family: Georgia, serif; }
-.fmt-btn.s { text-decoration: line-through; }
-.fmt-btn.code { font: 500 12px/1 var(--f-mono); }
-.fmt-sep { width: 1px; align-self: stretch; margin: 4px 3px; background: var(--line); }
-.sw-dot { width: 16px; height: 16px; border-radius: 50%; background: var(--tc); }
-.sw.none .sw-dot { background: linear-gradient(135deg, transparent 45%, var(--err) 45% 55%, transparent 55%); border: 1.5px solid var(--muted); }
-.mk-ico { padding: 1px 4px; background: #fff0a0; color: #18202c; border-radius: 2px; }
-@media (pointer: coarse) { .fmt-btn { min-width: 36px; height: 36px; } }
-@media (max-width: 420px) { .fmtbar { flex-wrap: wrap; max-width: calc(100vw - 16px); } }
+.tb-btn:hover:not([disabled]) { background: var(--src-bg); }
+.tb-btn[aria-pressed="true"] { background: var(--src-bg); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.tb-btn[disabled] { opacity: .35; cursor: default; }
+.tb-italic { font-style: italic; font-family: Georgia, serif; }
+.tb-strike { text-decoration: line-through; }
+.tb-code { font: 500 12px/1 var(--f-mono); }
+.tb-style { width: 8.6em; justify-content: space-between; font: 500 13px/1 var(--f-ui); }
+.tb-style-t { overflow: hidden; white-space: nowrap; }
+.tb-caret { color: var(--muted); font-size: 10px; }
+.tb-sep { flex: none; width: 1px; align-self: stretch; margin: 4px 4px; background: var(--line); }
+.tb-a { padding: 0 2px 2px; border-bottom: 3px solid var(--tc, var(--ink)); line-height: .95; }
+.sw-dot { width: 16px; height: 16px; border-radius: 50%; background: var(--tc); flex: none; }
+.mk-ico { padding: 2px 4px; background: #fff0a0; color: #18202c; border-radius: 2px; }
+.menu { overflow: auto; }
+.menu-item { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.menu-item[aria-current="true"] { background: var(--src-bg); }
+.mi-h { color: var(--muted); font-size: var(--t-xs); font-family: var(--f-mono); font-weight: 400; }
+.mi-c { display: inline-flex; align-items: center; gap: 10px; }
+.menu-item.st-h1 .mi-t { font-size: 1.5em; font-weight: 600; } .menu-item.st-h2 .mi-t { font-size: 1.25em; font-weight: 600; } .menu-item.st-h3 .mi-t { font-size: 1.05em; font-weight: 600; }
+.menu-item.st-quote .mi-t { border-left: 3px solid var(--line); padding-left: 8px; color: var(--muted); }
+@media (pointer: coarse) { .tb-btn { min-width: 38px; height: 38px; } }
+body.hist-open .toolbar { display: none; }
+
+/* the box at a link */
+.bubble {
+  position: fixed; z-index: 44; display: flex; align-items: center; gap: 6px; padding: 5px 6px; max-width: calc(100vw - 16px);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .18); font-size: var(--t-sm);
+}
+.bubble .btn { flex: none; }
+.bb-open { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 3px 6px; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-open:hover:not([disabled]) { text-decoration: underline; }
+.bb-form { display: grid; gap: 6px; padding: 4px; width: min(320px, calc(100vw - 40px)); }
+.bb-in { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); color: var(--ink); min-width: 0; }
+.bb-in.bad { border-color: var(--err); outline-color: var(--err); }
+.bb-form .btn { justify-self: end; padding: 4px 14px; }
 
 /* links to a heading, and the heading they lead to */
 .il-hlink { cursor: pointer; text-decoration-style: dotted; }
-.blk.active .il-hlink { cursor: text; }
 .blk { scroll-margin-top: calc(var(--head-h, 120px) + 16px); }
 .blk.flash { animation: flash 1.4s ease-out; }
 @keyframes flash { from { background-color: color-mix(in srgb, var(--accent) 22%, transparent); } to { background-color: transparent; } }
@@ -372,6 +411,8 @@ body.doc h1 { font-size: var(--t-sm); font-weight: 500; color: var(--muted); }
   body.doc.more-open .bar .opts { order: 10; width: 100%; padding-top: 4px; }
   body.doc.more-open #btn-export { order: 11; }
   body.doc .bar { gap: 8px; }
+  /* only the toolbar stays on screen while scrolling (the keyboard leaves little room) */
+  body.doc:not(.hist-open) header { top: calc(env(safe-area-inset-top, 0px) - var(--tb-top, 0px) + 4px); }
   body.doc .bar .tabs a { padding: 5px 9px; }
   .more-btn[aria-expanded="true"] { background: var(--src-bg); border-color: var(--accent); }
 }
@@ -476,12 +517,12 @@ body.doc h1 { font-size: var(--t-sm); font-weight: 500; color: var(--muted); }
         <a href="#all" data-view="all" data-i18n="tabs.all">3言語並列</a>
       </nav>
       <div class="opts">
-        <label for="opt-idle" data-doc><span data-i18n="idle.label">入力が止まったら確定</span>
+        <label for="opt-idle" data-doc><span data-i18n="idle.label">翻訳を始めるまで</span>
           <select id="opt-idle">
             <option value="3000" data-i18n="idle.3000">3秒後</option>
             <option value="5000" data-i18n="idle.5000">5秒後</option>
             <option value="10000" data-i18n="idle.10000">10秒後</option>
-            <option value="0" data-i18n="idle.0">しない</option>
+            <option value="0" data-i18n="idle.0">行を離れたとき</option>
           </select>
         </label>
         <button class="switch" id="opt-theme" type="button" role="switch" aria-checked="false" aria-label="ダークモード" data-i18n-aria="theme.aria">
@@ -501,6 +542,7 @@ body.doc h1 { font-size: var(--t-sm); font-weight: 500; color: var(--muted); }
       <button class="btn more-btn" id="btn-more" type="button" aria-expanded="false" aria-label="その他の設定と操作" title="その他の設定と操作" data-i18n-aria="more.aria" data-i18n-title="more.aria" data-doc>⋯</button>
       <button class="btn" id="btn-export" type="button" hidden data-i18n="export" data-doc>Markdownで保存</button>
     </div>
+    <div class="toolbar" id="toolbar" role="toolbar" aria-label="書式" data-doc></div>
     <div id="notices"></div>
   </header>
 
@@ -529,31 +571,7 @@ body.doc h1 { font-size: var(--t-sm); font-weight: 500; color: var(--muted); }
     </section>
     <div class="preview" id="preview" data-doc></div>
     <div class="sheets" id="sheets" data-doc></div>
-    <div class="help" data-i18n-html="help" data-doc>
-      <h2>書き方</h2>
-      <table>
-        <tr><td><code># </code><code>## </code><code>### </code></td><td>見出し</td></tr>
-        <tr><td><code>- </code></td><td>箇条書き。<kbd>Enter</kbd> で次の項目が続き、空の項目で <kbd>Enter</kbd> を押すと箇条書きを抜ける。<kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> で字下げ</td></tr>
-        <tr><td><code>1. </code></td><td>番号付きリスト。番号は自動で増える</td></tr>
-        <tr><td><code>&gt; </code></td><td>引用</td></tr>
-        <tr><td><code>**太字**</code></td><td>太字（<kbd>Ctrl</kbd>+<kbd>B</kbd>）</td></tr>
-        <tr><td><code>*斜体*</code></td><td>斜体（<kbd>Ctrl</kbd>+<kbd>I</kbd>）</td></tr>
-        <tr><td><code>~~取り消し~~</code></td><td>取り消し線（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>）</td></tr>
-        <tr><td><code>`コード`</code></td><td>コード（<kbd>Ctrl</kbd>+<kbd>`</kbd>）</td></tr>
-        <tr><td><code>[文字](URL)</code></td><td>リンク（<kbd>Ctrl</kbd>+<kbd>K</kbd>）</td></tr>
-      </table>
-      <h2>ショートカット</h2>
-      <table>
-        <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd> / <kbd>I</kbd> / <kbd>Shift</kbd>+<kbd>X</kbd> / <kbd>`</kbd></td><td>選んだ文字を太字・斜体・取り消し線・コードにする。もう一度押すと外れる。何も選んでいなければ記号の間にカーソルを置く</td></tr>
-        <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>リンクにする。選んだ文字が URL なら <code>[](URL)</code> にして、文字を入れる位置へカーソルを置く</td></tr>
-        <tr><td><kbd>Enter</kbd></td><td>行を分ける（その行を確定）。箇条書き・番号・引用は次の行に続く</td></tr>
-        <tr><td><kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>箇条書き・番号の字下げ / 字上げ</td></tr>
-        <tr><td><kbd>Backspace</kbd>（記号の直後）</td><td>字上げ、または行頭の記号を外す</td></tr>
-      </table>
-      <div>Mac では <kbd>Ctrl</kbd> の代わりに <kbd>⌘</kbd> も使えます。書式の記号は訳文にもそのまま残ります。カーソルのない行では記号を隠して、書式だけを表示します。元に戻す（<kbd>Ctrl</kbd>+<kbd>Z</kbd>）には対応していません。</div>
-      <div>どの言語のページに書いても、その行が原文になり、残り2言語へ翻訳されます。行頭の記号は全言語で共通です。カーソルが別の行へ移ったとき、または入力が止まって設定の秒数がたったときに確定します。</div>
-      <div><span class="legend"><span class="dot" style="background:var(--accent)"></span>翻訳中</span><span class="legend"><span class="dot" style="background:var(--warn)"></span>翻訳待ち・訳が古い</span><span class="legend"><span class="dot" style="background:var(--err)"></span>翻訳失敗</span>3言語並列では原文の行に色が付きます。</div>
-    </div>
+    <details class="help" data-doc><summary data-i18n="help.h">使い方とショートカット</summary><div data-i18n-html="help"></div></details>
   </main>
   <aside class="hist" id="hist" aria-label="版の履歴" data-i18n-aria="hist.open" data-doc></aside>
   </div>

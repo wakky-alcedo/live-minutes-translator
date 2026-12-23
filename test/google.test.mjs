@@ -11,7 +11,7 @@ test("google-v2: request shape, zh code, key in the query only, no context sent"
       const body = JSON.parse(b), u = new URL(req.url, "http://x");
       seen.push({ path: u.pathname, key: u.searchParams.get("key"), auth: req.headers.authorization, body });
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ data: { translations: [{ translatedText: `[${body.target}] ${body.q[0]}` }] } }));
+      res.end(JSON.stringify({ data: { translations: [{ translatedText: `Budget ${body.target}: ${body.q[0]}` }] } }));
     });
   });
   await new Promise(r => s.listen(0, "127.0.0.1", r));
@@ -19,7 +19,7 @@ test("google-v2: request shape, zh code, key in the query only, no context sent"
   try {
     const p = loadProfile(process.cwd(), { LLM_PROFILE: "google-v2", LLM_BASE_URL: "http://127.0.0.1:1", GOOGLE_TRANSLATE_BASE_URL: `http://127.0.0.1:${s.address().port}` });
     const out = await makeProfileTranslator(p).translate({ src: "ja", targets: ["en", "zh"], body: "**予算**を確認", kind: "p", context: ["前の行"] });
-    assert.deepEqual(out, { en: "[en] **予算**を確認", zh: "[zh-CN] **予算**を確認" });
+    assert.deepEqual(out, { en: "Budget en: **予算**を確認", zh: "Budget zh-CN: **予算**を確認" });
     assert.equal(seen.length, 2);
     for (const r of seen) {
       assert.equal(r.path, "/language/translate/v2");

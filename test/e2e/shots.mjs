@@ -1,0 +1,21 @@
+// Screenshots for a look at the design (not part of the test run): SHOTS=/dir E2E=shots.mjs test/e2e/run.sh
+import { chromium } from "playwright";
+import { app, sleep, ED, newDoc } from "./lib.mjs";
+const S = app(8798, { LLM_PROFILE: "fake", FAKE_LLM_MS: "20" }); await S.start();
+const b = await chromium.launch();
+const page = async o => (await b.newContext({ locale: "ja-JP", ...o })).newPage();
+const A = await page({ viewport: { width: 1360, height: 860 } });
+A.on("pageerror", e => console.log("FAIL " + e.stack));
+await newDoc(A, S.url);
+await A.evaluate(() => { const d = new DataTransfer(); d.setData("text/plain", "# 第3回 定例会議\n\n今日の議題は**来期の予算**です。[赤い文字]{.red}と==マーカー==、[資料](https://example.com)も使えます。\n## 議題\n- 予算案の確認\n  - 広告費\n    - Web 広告\n  - 人件費\n- 日程\n## 決定事項\n1. 広告費を 10% 増やす\n  1. 内訳は佐藤が作る\n  1. 締切は金曜日\n1. 次回は来週の火曜\n- [x] 会議室を予約する\n- [ ] 見積もりを出し直す\n> 迷ったら前回の議事録を見る\nふつうの文に戻ります。"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); });
+await sleep(1800);
+await A.screenshot({ path: "/shots/pc.png" });
+await A.click(".tb-style"); await sleep(150); await A.screenshot({ path: "/shots/pc-menu.png", clip: { x: 0, y: 0, width: 900, height: 480 } }); await A.keyboard.press("Escape");
+const hash = new URL(A.url()).hash;
+await A.goto(S.url + "alice" + hash.replace("/ja", "/all")); await sleep(1200); await A.screenshot({ path: "/shots/pc-all.png" });
+const P = await page({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+await P.goto(S.url + "bob" + hash); await P.waitForSelector(ED); await sleep(900); await P.screenshot({ path: "/shots/phone.png" });
+await P.evaluate(() => scrollTo(0, 500)); await sleep(300); await P.screenshot({ path: "/shots/phone-scrolled.png" });
+const D = await page({ viewport: { width: 1360, height: 860 }, colorScheme: "dark" });
+await D.goto(S.url + "bob" + hash); await D.waitForSelector(ED); await sleep(900); await D.click("#sheets .il-link"); await sleep(300); await D.screenshot({ path: "/shots/dark.png" });
+await b.close(); S.stop();

@@ -15,7 +15,7 @@ services:
     command: >
       --host 127.0.0.1 --port ${LLM_PORT:-8080}
       --models-dir /models --models-max 1
-      --parallel 1 --ctx-size ${LLM_CTX:-4096} --threads ${LLM_THREADS:-4}
+      --parallel 1 --ctx-size ${LLM_CTX:-4096} --threads ${LLM_THREADS:-3}
       --jinja --no-prefill-assistant
     healthcheck:
       test: ["CMD", "curl", "-fs", "http://127.0.0.1:${LLM_PORT:-8080}/health"]

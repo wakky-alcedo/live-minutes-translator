@@ -3,7 +3,7 @@
    Edits go through the hub like a browser's: everyone sees them at once, they are translated, and the
    version history names the editor MCP_NAME.                                                         */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { ALL, LANGS, textOf, verOf, lineOf, imageOf } from "../public/line.mjs";
+import { ALL, LANGS, textOf, verOf, lineOf, imageOf, isBlank, renumber } from "../public/line.mjs";
 
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const ALNUM = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -19,7 +19,7 @@ const TOOLS = [
   { name: "search", description: "Find lines containing a text in any language, across all documents.",
     inputSchema: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer", default: 30 } }, required: ["query"] },
     annotations: { readOnlyHint: true } },
-  { name: "add_lines", description: "Add lines (Markdown, one line each: '# ', '## ', '- ', '1. ', '> ', **bold** …) written in `lang`; they are translated into the other two languages. Appended at the end of the tab, or after the line `after` (or at the top with after = \"start\").",
+  { name: "add_lines", description: "Add lines (Markdown, one line each: '# ', '## ', '- ', '1. ', '- [ ] ' (checkbox), '> ', two spaces per list level in front, **bold** …) written in `lang`; they are translated into the other two languages. Appended at the end of the tab, or after the line `after` (or at the top with after = \"start\").",
     inputSchema: { type: "object", properties: { tab: { type: "string" }, lang: LANG, lines: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 200 }, after: { type: "string" } }, required: ["tab", "lang", "lines"] } },
   { name: "update_line", description: "Replace the text of one line, written in `lang` (it becomes the original and is translated again). An empty text deletes the line.",
     inputSchema: { type: "object", properties: { id: { type: "string" }, lang: LANG, text: { type: "string" } }, required: ["id", "lang", "text"] } },
@@ -47,7 +47,7 @@ export function makeMcp({ store, hub, queue, name = "MCP", version = "0.1.0", lo
     return r?.data;
   };
   const state = (r, lang) => {
-    if (imageOf(textOf(r.d, r.d.src))) return "";
+    if (isBlank(r.d) || imageOf(textOf(r.d, r.d.src))) return "";
     if (r.d.src === lang || verOf(r.d, lang) === r.d.ver) return "";
     const st = queue().status(r.id);
     return st.busy ? `translating from ${r.d.src}` : st.fail ? `translation failed (${st.fail.code}); original ${r.d.src}` : `waiting for translation; original ${r.d.src}`;
@@ -66,9 +66,10 @@ export function makeMcp({ store, hub, queue, name = "MCP", version = "0.1.0", lo
       let out = `# ${d.title}\n(document ${d.id}, ${LANGS[lang].label})\n`;
       for (const t of tabs) {
         out += `\n=== tab "${t.title}" (${t.id}) ===\n`;
-        for (const r of store.list(t.id)) {
+        const rows = store.list(t.id), texts = renumber(rows.map(r => shown(r, lang)));
+        for (const [i, r] of rows.entries()) {
           const st = state(r, lang);
-          out += (with_ids ? `L:${r.id}  ` : "") + shown(r, lang) + (st ? `   ⟨${st}⟩` : "") + "\n";
+          out += (with_ids ? `L:${r.id}  ` : "") + texts[i] + (st ? `   ⟨${st}⟩` : "") + "\n";
         }
       }
       return out;
@@ -91,15 +92,9 @@ export function makeMcp({ store, hub, queue, name = "MCP", version = "0.1.0", lo
       if (!texts.length) fail("no lines");
       if (texts.length > 200) fail("at most 200 lines at a time");
       const rows = store.list(tab);
-      let lo, hi;
-      if (after === "start") { hi = rows[0]?.d.order ?? texts.length + 1; lo = hi - texts.length - 1; }
-      else if (after) {
-        const i = rows.findIndex(r => r.id === after);
-        if (i < 0) fail(`no line ${after} in this tab`);
-        lo = rows[i].d.order; hi = rows[i + 1]?.d.order ?? lo + texts.length + 1;
-      } else { lo = rows.at(-1)?.d.order ?? 0; hi = lo + texts.length + 1; }
-      const step = (hi - lo) / (texts.length + 1);
-      return texts.map((text, k) => run({ t: "commit", id: lineId(), lang, text, order: lo + step * (k + 1), tab }).id);
+      if (after && after !== "start" && !rows.some(r => r.id === after)) fail(`no line ${after} in this tab`);
+      let prev = after === "start" ? "" : after || rows.at(-1)?.id || "";
+      return texts.map(text => (prev = run({ t: "commit", id: lineId(), lang, text, after: prev, tab }).id));
     },
     update_line({ id, lang, text }) {
       const t = store.tabOf(id);

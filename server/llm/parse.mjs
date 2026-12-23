@@ -22,10 +22,22 @@ export function cleanLine(raw, src = "") {
   return s || null;
 }
 
+const KANA = /[\u3040-\u30ff]/, HAN = /[\u3400-\u9fff]/;
+/* the answer is still in the source language (the model echoed it) */
+export function untranslated(out, src, tgt) {
+  const bare = s => s.replace(/`[^`]*`|\]\([^)]*\)/g, "");         // code and addresses stay as they are
+  const o = bare(out), s = bare(src);
+  if (tgt === "en") return KANA.test(o) && !/[A-Za-z]{3}/.test(o);
+  if (tgt === "zh") return KANA.test(s) && o.trim() === s.trim();
+  if (tgt === "ja") return o.trim() === s.trim() && !KANA.test(s) && !HAN.test(s) && s.trim().split(/\s+/).length >= 4;
+  return false;
+}
+
 /* CJK text is dense: an English rendering of a Japanese or Chinese line is often 5-7 times
    as many characters, so the limit depends on the target language. */
 export function acceptable(out, src, { tgt = "", slack = 24 } = {}) {
   if (!out) return false;
+  if (untranslated(out, src, tgt)) return false;
   const cjkSrc = /[\u3040-\u30ff\u3400-\u9fff]/.test(src);
   const maxRatio = cjkSrc && tgt === "en" ? 9 : 4;
   if (out.length > Math.max(slack * 2, src.length * maxRatio + slack)) return false;

@@ -13,6 +13,7 @@ import { openStore } from "./store.mjs";
 import { openImages, IMAGE_TYPES } from "./images.mjs";
 import { makeQueue } from "./queue.mjs";
 import { makeHub } from "./hub.mjs";
+import { makeMemory } from "./memory.mjs";
 import { makeTranslator } from "./llm/index.mjs";
 import { makeMcp, bearerOk } from "./mcp.mjs";
 import { needsTranslation, IMG_NAME_RE } from "../public/line.mjs";
@@ -34,12 +35,14 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
   const sweep = () => { try { const n = images.sweep(store.list(), { keep: store.versionImages() }); if (n) log({ ev: "img_sweep", removed: n }); } catch (e) { log({ ev: "img_sweep_error", err: String(e?.message || e) }); } };
   sweep();
   const sweepTimer = setInterval(sweep, 60 * 60_000); sweepTimer.unref();
-  const hub = makeHub({ store, getQueue: () => queue, limits: cfg.limits, onClear: sweep, log });
+  const memory = makeMemory();                          // recent translations
+  for (const r of store.list()) memory.learn(r.d);
+  const hub = makeHub({ store, getQueue: () => queue, limits: cfg.limits, memory, onClear: () => { memory.clear(); sweep(); }, log });
   const ready = typeof translator.warmup === "function" ? translator.warmup({ log }) : null;   // lines wait until the model is loaded
-  queue = makeQueue({ store, translator, limits: cfg.limits, ready, onStatus: hub.onStatus, onUpdate: hub.onUpdate, log });
+  queue = makeQueue({ store, translator, limits: cfg.limits, memory, ready, wanted: hub.wanted, onStatus: hub.onStatus, onUpdate: hub.onUpdate, onPartial: hub.onPartial, log });
   for (const r of store.list()) if (needsTranslation(r.d) && store.liveTab(store.tabOf(r.id))) queue.enqueue(r.id, "system");   // resume after a restart
 
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   const servers = [];
 
   if (cfg.access) {
@@ -133,7 +136,7 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
       return res.end(req.method === "HEAD" ? undefined : buf);
     }
     if (path === "/api/me") return send(res, 200, "application/json", JSON.stringify({ ok: true, exp: ident.exp || null }));
-    const file = path === "/" ? "index.html" : (/^\/[a-z0-9_-]+\.(mjs|js|css|svg)$/.test(path) ? path.slice(1) : null);
+    const file = path === "/" ? "index.html" : (/^\/(?:vendor\/)?[a-z0-9_-]+\.(mjs|js|css|svg)$/.test(path) ? path.slice(1) : null);
     if (!file) return deny(res, 404);
     try {
       const body = await readFile(join(cfg.root, "public", file));
@@ -168,6 +171,7 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
 
   async function close() {
     clearInterval(sweepTimer);
+    queue.stop();
     hub.stop();
     for (const ws of hub.clients()) ws.terminate();
     await Promise.all(servers.map(s => new Promise(r => s.close(r))));
@@ -177,7 +181,7 @@ export async function startApp(cfg = loadConfig(), { keys, translator: tr, quiet
   return { servers, store, images, queue, hub, mcp, close, ports: servers.map(s => s.address().port) };
 }
 
-const wsOpts = req => { try { return { tab: new URL(req.url, "http://x").searchParams.get("tab") || null }; } catch { return {}; } };
+const wsOpts = req => { try { const q = new URL(req.url, "http://x").searchParams; return { tab: q.get("tab") || null, langs: q.get("langs") || "" }; } catch { return {}; } };
 const pathOf = req => { try { return new URL(req.url, "http://x").pathname; } catch { return ""; } };
 
 const SEC_HEADERS = {

@@ -1,18 +1,10 @@
 // Documents, tabs, outline, links to headings, version history. Run with test/e2e/run.sh.
 import { chromium } from "playwright";
-import { spawn } from "node:child_process";
-import { rmSync } from "node:fs";
+import { app, sleep, ok, until, texts } from "./lib.mjs";
 
-const DATA = "/tmp/e2edata-docs";
-rmSync(DATA, { recursive: true, force: true });
-const srv = spawn("node", ["--disable-warning=ExperimentalWarning", "/app/server/main.mjs"], {
-  env: { ...process.env, DEV_NO_AUTH: "1", DATA_DIR: DATA, ENV_FILE: "/nonexistent", DEV_PORT: "8792", VERSION_QUIET_SEC: "1", LLM_PROFILE: process.env.LLM_PROFILE || "" },
-  stdio: ["ignore", "pipe", "inherit"],
-});
-await new Promise(r => srv.stdout.on("data", d => { if (String(d).includes('"listen"')) r(); }));
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const ok = (cond, msg) => { console.log((cond ? "PASS " : "FAIL ") + msg); if (!cond) process.exitCode = 1; };
-const URL0 = "http://127.0.0.1:8792/?as=";
+const S = app(8792, { VERSION_QUIET_SEC: "1" });
+await S.start();
+const URL0 = S.url;
 
 const browser = await chromium.launch();
 const ctxA = await browser.newContext({ locale: "ja-JP", viewport: { width: 1400, height: 900 } });
@@ -62,7 +54,9 @@ ok(picks.length === 3 && picks[1].includes("予算"), "the picker lists the firs
 await A.keyboard.type("日程");
 await A.keyboard.press("Enter");
 await sleep(200);
-const linked = (await lines(A))[0];
+ok((await lines(A))[0] === "詳しくは 日程", "the link shows the heading's text: " + (await lines(A))[0]);
+await sleep(700);
+const linked = (await texts(A))[0];
 ok(/^詳しくは \[日程\]\(#[a-z0-9]+\)$/.test(linked), "a heading link was inserted: " + linked);
 await A.keyboard.press("Enter");
 await A.keyboard.type("次の行");
@@ -87,7 +81,8 @@ ok((await lines(A))[1] === "予算について → ", "copying does not change t
 ok((await A.textContent("#notices")).includes("コピーしました"), "a notice says it was copied");
 await A.keyboard.press("Control+V");
 await sleep(200);
-ok((await lines(A))[1] === "予算について → " + clip, "pasting puts the link at the caret: " + (await lines(A))[1]);
+ok((await lines(A))[1] === "予算について → 日程", "pasting puts the link at the caret: " + (await lines(A))[1]);
+ok(await until(async () => (await texts(A))[1] === "予算について → " + clip), "and it is stored as a link");
 await A.keyboard.press("Enter");
 await sleep(500);
 
@@ -187,31 +182,23 @@ await sleep(800);
 ok((await A.$$("#tablist .tab")).length === 1, "the tab is gone");
 ok(new URL(B.url()).hash.startsWith("#/" + tab1), "B was moved to the remaining tab");
 
-// 11b. the toolbar over selected text: colour, highlight
+// 11b. colour and highlight from the toolbar
 await A.click("#sheets .ed");
 await A.keyboard.press("Control+End");
 await A.keyboard.press("Enter");
 await A.keyboard.type("予算は来週まで");
 for (let i = 0; i < 5; i++) await A.keyboard.press("ArrowLeft");
 for (let i = 0; i < 2; i++) await A.keyboard.press("Shift+ArrowLeft");
-await sleep(200);
-ok(await A.isVisible(".fmtbar"), "selecting text shows the toolbar");
-await A.click(".fmtbar .sw.c-red");
-await sleep(150);
-const colored = (await lines(A)).at(-1);
-ok(colored === "[予算]{.red}は来週まで", "the red dot colours the selection: " + colored);
-await A.click(".fmtbar .sw.c-blue");
-ok((await lines(A)).at(-1) === "[予算]{.blue}は来週まで", "another dot changes the colour");
+const lastText = want => until(async () => (await texts(A)).at(-1) === want, 3000);
+await A.click(".tb-color"); await A.click(".menu .c-red");
+ok(await lastText("[予算]{.red}は来週まで"), "the colour menu colours the selection");
+await A.click(".tb-color"); await A.click(".menu .c-blue");
+ok(await lastText("[予算]{.blue}は来週まで"), "another colour replaces it");
 await A.keyboard.press("Control+Shift+H");
-ok((await lines(A)).at(-1) === "[==予算==]{.blue}は来週まで", "Ctrl+Shift+H highlights: " + (await lines(A)).at(-1));
-await A.keyboard.press("End");
-await A.keyboard.press("Enter");
-await sleep(600);
-const shown = await A.$eval("#sheets .ed .blk:nth-last-child(2)", d => { const c = d.querySelector(".il-color"); const m = d.querySelector(".il-mark"); return { color: c && getComputedStyle(c).color, mark: !!m, text: d.innerText }; });
-ok(shown.color === "rgb(26, 102, 210)" && shown.mark && shown.text.trim() === "予算は来週まで", "shown blue and highlighted, marks hidden: " + JSON.stringify(shown));
+ok(await lastText("[==予算==]{.blue}は来週まで"), "Ctrl+Shift+H highlights");
+const shown = await A.$eval("#sheets .ed .blk:last-child", d => { const c = d.querySelector(".il-color"); return { color: c && getComputedStyle(c).color, mark: !!d.querySelector(".il-mark"), text: d.innerText }; });
+ok(shown.color === "rgb(26, 102, 210)" && shown.mark && shown.text.trim() === "予算は来週まで", "shown blue and highlighted: " + JSON.stringify(shown));
 ok((await B.$$("#sheets .il-color.c-blue")).length >= 1, "B sees the colour");
-await A.click("#sheets .ed .blk:last-child");
-ok(!(await A.isVisible(".fmtbar")), "no toolbar without a selection");
 
 // 12. trash: B goes back to the list; restore from the trash
 await A.click(".home-link");
@@ -250,7 +237,7 @@ const md = (await import("node:fs")).readFileSync(await dl.path(), "utf8");
 ok(dl.suggestedFilename() === "第4回 定例-ja.md" && md.startsWith("# 議題") && md.includes('<span style="color:#1a73e8"><mark>予算</mark></span>'), "download: " + dl.suggestedFilename() + " " + JSON.stringify(md.slice(-80)));
 await A.click(`#home-list .docitem:has(.docitem-title:text-is("第4回 定例")) .doc-link`);
 await A.waitForSelector('#sheets .ed[contenteditable="true"]');
-const copied = (await lines(A)).find(s => s.includes("[日程](#"));
+const copied = (await texts(A)).find(s => s.includes("[日程](#"));
 const headId = await A.$eval("#outline .ol-item:nth-child(3)", li => li.dataset.id);
 ok(copied && copied.includes(`(#${headId})`), "links in the copy point to the copy's headings");
 await A.click(".home-link");
@@ -277,4 +264,4 @@ ok(/^#\/[a-z0-9]+\/all$/.test(new URL(A.url()).hash), "an old #all link opens a 
 
 ok(!errs.length, "no page errors " + errs.join(" | "));
 await browser.close();
-srv.kill("SIGTERM");
+S.stop();

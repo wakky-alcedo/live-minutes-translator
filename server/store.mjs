@@ -13,7 +13,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { ALL, textOf, imageOf } from "../public/line.mjs";
+import { ALL, textOf, imageOf, isBlank } from "../public/line.mjs";
 
 const ALNUM = "abcdefghijklmnopqrstuvwxyz0123456789";
 export const newId = () => [...randomBytes(12)].map(b => ALNUM[b % 36]).join("");
@@ -179,6 +179,17 @@ export function openStore(dir, { file = "minutes.db", keepVersions = 200, docTit
       lines.set(t, lines.get(t).filter(r => r.id !== id));
       return true;
     },
+    /* order values 1, 2, 3 … again, same sequence -> {id: order} */
+    reorder(tab) {
+      const out = {};
+      tx(() => lines.get(tab).forEach((r, i) => {
+        out[r.id] = i + 1;
+        if (r.d.order === i + 1) return;
+        r.d = { ...r.d, order: i + 1 };
+        q.put.run(tab, r.id, i + 1, JSON.stringify(r.d));
+      }));
+      return out;
+    },
     /* removes every line of one tab (all tabs without an argument); returns their ids */
     clear(tab) {
       if (tab !== undefined) return dropLines(tab);
@@ -189,14 +200,14 @@ export function openStore(dir, { file = "minutes.db", keepVersions = 200, docTit
       const rows = lines.get(tabOfLine.get(id)) || [];
       const i = rows.findIndex(r => r.id === id);
       if (i <= 0) return [];
-      return rows.slice(Math.max(0, i - n), i)
-        .map(r => (r.d[lang]?.t || r.d[r.d.src]?.t || "")).filter(s => s.trim() && !imageOf(s));
+      return rows.slice(Math.max(0, i - 3 * n), i)
+        .map(r => (r.d[lang]?.t || r.d[r.d.src]?.t || "")).filter(s => s.trim() && !imageOf(s)).slice(-n);
     },
 
     /* ---- documents and tabs ---- */
     docs: ({ trash = false } = {}) => [...docs.values()].filter(d => !!d.deleted === trash)
       .sort((a, b) => trash ? b.deleted - a.deleted : b.updated - a.updated)
-      .map(d => ({ ...d, tabs: tabsOf(d.id).map(t => ({ id: t.id, title: t.title })), lines: tabsOf(d.id).reduce((n, t) => n + lines.get(t.id).length, 0) })),
+      .map(d => ({ ...d, tabs: tabsOf(d.id).map(t => ({ id: t.id, title: t.title })), lines: tabsOf(d.id).reduce((n, t) => n + lines.get(t.id).filter(r => !isBlank(r.d)).length, 0) })),
     doc: id => docs.get(id) || null,
     tab: id => tabs.get(id) || null,
     docOf: tab => tabs.get(tab)?.doc || null,
@@ -298,7 +309,7 @@ export function openStore(dir, { file = "minutes.db", keepVersions = 200, docTit
     headings(doc) {
       const out = [];
       for (const t of tabsOf(doc)) for (const r of lines.get(t.id)) {
-        if (!/^#{1,6} /.test(r.d.pre || "")) continue;
+        if (!/^ *#{1,6} /.test(r.d.pre || "") || isBlank(r.d)) continue;
         out.push({ tab: t.id, id: r.id, pre: r.d.pre, t: Object.fromEntries(ALL.map(l => [l, textOf(r.d, l)])) });
       }
       return out;
@@ -326,7 +337,7 @@ export function openStore(dir, { file = "minutes.db", keepVersions = 200, docTit
       }
       const imgs = new Set();
       let n = 0;
-      for (const t of data.tabs) for (const r of t.lines) { n++; for (const l of ALL) { const m = imageOf(textOf(r.d, l)); if (m) imgs.add(m); } }
+      for (const t of data.tabs) for (const r of t.lines) { if (!isBlank(r.d)) n++; for (const l of ALL) { const m = imageOf(textOf(r.d, l)); if (m) imgs.add(m); } }
       const r = q.vAdd.run(doc, at, reason, label, hash, n, [...imgs].join(" "), gzipSync(json), JSON.stringify([...new Set(authors)].slice(0, 50)));
       q.vPrune.run(doc, doc, keepVersions);
       return Number(r.lastInsertRowid);

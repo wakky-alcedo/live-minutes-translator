@@ -1,17 +1,10 @@
 // Browser test for pasted images. Run with test/e2e/run.sh (part of the ui run).
 import { chromium } from "playwright";
-import { spawn } from "node:child_process";
-import { rmSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { app, sleep, ok, texts } from "./lib.mjs";
 
-const DATA = "/tmp/e2edata-img";
-rmSync(DATA, { recursive: true, force: true });
-const srv = spawn("node", ["--disable-warning=ExperimentalWarning", "/app/server/main.mjs"], {
-  env: { ...process.env, DEV_NO_AUTH: "1", DATA_DIR: DATA, ENV_FILE: "/nonexistent", LLM_PROFILE: "", MAX_IMAGE_MB: "1" },
-  stdio: ["ignore", "pipe", "inherit"],
-});
-await new Promise(r => srv.stdout.on("data", d => { if (String(d).includes('"listen"')) r(); }));
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const ok = (cond, msg) => { console.log((cond ? "PASS " : "FAIL ") + msg); if (!cond) process.exitCode = 1; };
+const S = app(8793, { MAX_IMAGE_MB: "1" }), DATA = S.DATA;
+await S.start();
 
 const browser = await chromium.launch();
 const ctxA = await browser.newContext({ acceptDownloads: true, locale: "ja-JP" });
@@ -19,8 +12,8 @@ const ctxB = await browser.newContext({ locale: "ja-JP" });
 const A = await ctxA.newPage(), B = await ctxB.newPage();
 const errs = [];
 for (const p of [A, B]) p.on("pageerror", e => errs.push(String(e)));
-await A.goto("http://127.0.0.1:8791/?as=alice#ja");
-await B.goto("http://127.0.0.1:8791/?as=bob#all");
+await A.goto("http://127.0.0.1:8793/?as=alice#ja");
+await B.goto("http://127.0.0.1:8793/?as=bob#all");
 await A.waitForSelector('.ed[contenteditable="true"]');
 await B.waitForSelector('.ed[contenteditable="true"]');
 
@@ -52,8 +45,9 @@ await paste(A);
 ok(await waitFor(async () => (await lines(A, "ja")).some(l => l.img && l.loaded === 120)), "pasted image shows on A (loaded, 120px wide)");
 let la = await lines(A, "ja");
 console.log("  A ja:", JSON.stringify(la.map(l => l.text.slice(0, 30))));
-ok(la[0].text === "# 画像テスト" && la[1].img, "image line follows the line with text");
-ok(/^!\[\]\(img\/[0-9a-f]{64}\.png\)$/.test(la[1].text), "line text is ![](img/<sha256>.png)");
+ok(la[0].text === "画像テスト" && la[1].img, "image line follows the line with text");
+await sleep(700);
+ok(/^!\[\]\(img\/[0-9a-f]{64}\.png\)$/.test((await texts(A))[1]), "stored as ![](img/<sha256>.png)");
 
 // 2. B sees it in all three columns, untranslated, no status dot
 ok(await waitFor(async () => {
@@ -62,7 +56,6 @@ ok(await waitFor(async () => {
 }), "B sees the image in ja, en and zh");
 const enB = (await lines(B, "en")).find(l => l.img);
 ok(enB && !/\b(busy|stale|err)\b/.test(enB.cls), "no translation status on the image line: " + enB?.cls);
-ok(await B.$eval('.ed[data-lang="en"] .blk.has-img .imsrc', e => getComputedStyle(e).display === "none"), "Markdown text of the image is hidden when the line is not active");
 
 // 3. paste on an empty line: the image goes above, the caret stays on the empty line below
 await A.click('.ed[data-lang="ja"] > .blk:last-child');
@@ -108,8 +101,7 @@ ok(md.startsWith("# 画像テスト"), "md text kept");
 
 // 7. delete an image line: click it, Backspace; it disappears on B
 await A.click('.ed[data-lang="ja"] > .blk.has-img img');
-ok(await A.$eval('.ed[data-lang="ja"] > .blk.has-img', d => d.classList.contains("active")), "clicking an image puts the caret on its line");
-ok(await A.$eval('.ed[data-lang="ja"] > .blk.has-img .imsrc', e => getComputedStyle(e).display !== "none"), "its Markdown text shows while active");
+ok(await A.$eval('.ed[data-lang="ja"] > .blk.has-img', d => d.classList.contains("sel")), "clicking an image selects it");
 await A.keyboard.press("Backspace");
 ok((await lines(A, "ja")).filter(l => l.img).length === 1, "one Backspace removes the whole image");
 await A.click('.ed[data-lang="ja"] > .blk:first-child');
@@ -123,7 +115,7 @@ ok(readdirSync(DATA + "/img").filter(f => /\.png$/.test(f)).length === 2, "two f
 
 ok(errs.length === 0, "no page errors: " + errs.join(" | "));
 await browser.close();
-srv.kill("SIGTERM");
+S.stop();
 
 /* stored entries only (what public/zip.mjs writes) */
 function readZip(b) {

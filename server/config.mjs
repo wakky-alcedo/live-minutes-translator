@@ -50,11 +50,11 @@ export function loadConfig() {
     },
 
     limits: {
-      maxLineChars: int("MAX_LINE_CHARS", 500),      // longer lines are saved but not translated
-      maxStoreChars: int("MAX_STORE_CHARS", 4000),   // longer lines are refused
-      maxLines: int("MAX_LINES", 5000),
-      ratePerMin: int("RATE_PER_MIN", 60),           // translations per person per minute
-      maxPendingPerUser: int("MAX_PENDING_PER_USER", 50),
+      maxLineChars: int("MAX_LINE_CHARS", 10000),    // longer lines are saved but not translated (long ones are translated in pieces)
+      maxStoreChars: int("MAX_STORE_CHARS", 20000),   // longer lines are refused
+      maxLines: int("MAX_LINES", 50000),
+      ratePerMin: int("RATE_PER_MIN", 1200),           // translations per person per minute
+      maxPendingPerUser: int("MAX_PENDING_PER_USER", 5000),
       maxImageBytes: int("MAX_IMAGE_MB", 5) * 1024 * 1024,         // one pasted image
       maxImageTotalBytes: int("MAX_IMAGE_TOTAL_MB", 2048) * 1024 * 1024,
       imagesPerMin: int("IMAGES_PER_MIN", 30),        // uploads per person per minute

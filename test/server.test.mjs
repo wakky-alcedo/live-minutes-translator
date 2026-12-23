@@ -124,7 +124,7 @@ test("sync and translation over WebSocket", async () => {
   assert.equal(a.msgs[1].t, "snapshot");
 
   a.ws.send(JSON.stringify({ t: "commit", rid: "1", id: "line0001", lang: "ja", text: "- 予算を確認する", order: 1 }));
-  await until(() => b.msgs.some(m => m.t === "upsert" && m.d.en?.ver === m.d.ver));
+  await until(() => b.msgs.some(m => m.t === "upsert" && m.d.en?.ver === m.d.ver && m.d.zh?.ver === m.d.ver));
   const fin = b.msgs.filter(m => m.t === "upsert").at(-1).d;
   assert.equal(fin.pre, "- ");
   assert.equal(fin.ja.t, "予算を確認する");

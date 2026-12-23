@@ -57,14 +57,14 @@ test("queue: holds until ready, then retries a timeout once", async () => {
   assert.equal(n, 0, "nothing runs before the model is ready");
   release(true);
   for (let i = 0; i < 50 && !q.idle(); i++) await sleep(10);
-  assert.equal(n, 2);
+  assert.equal(n, 3, "one retry, then the other language");
   assert.equal(store.get("line01").en.t, "budget-en");
   assert.equal(q.status("line01").fail, null);
   assert.equal(ev.at(-1).tries, 2);
 });
 
-test("queue: a second timeout fails; other errors are not retried", async () => {
-  for (const [code, want] of [["timeout", 2], ["invalid_output", 1]]) {
+test("queue: a second timeout fails; other errors are not retried (two languages each)", async () => {
+  for (const [code, want] of [["timeout", 4], ["invalid_output", 2]]) {
     const store = memStore(doc());
     let n = 0;
     const translator = { async translate() { n++; throw Object.assign(new Error(code), { code, llm: true }); } };
@@ -80,7 +80,7 @@ test("queue: a second timeout fails; other errors are not retried", async () => 
 test("queue: a partial result retries only the missing language", async () => {
   const store = memStore(doc());
   const asked = [];
-  const translator = { async translate({ targets }) {
+  const translator = { batch: true, async translate({ targets }) {
     asked.push(targets.join(","));
     if (asked.length === 1) {
       const out = { zh: "预算" };

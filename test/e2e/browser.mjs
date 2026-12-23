@@ -1,20 +1,8 @@
 // Browser end-to-end test. Run with test/e2e/run.sh (repo mounted at /app in the Playwright image).
 import { chromium } from "playwright";
-import { spawn } from "node:child_process";
-import { rmSync } from "node:fs";
+import { app, sleep, ok, until, texts } from "./lib.mjs";
 
-const DATA = "/tmp/e2edata";
-rmSync(DATA, { recursive: true, force: true });
-let srv;
-function startServer() {
-  srv = spawn("node", ["--disable-warning=ExperimentalWarning", "/app/server/main.mjs"], {
-    env: { ...process.env, DEV_NO_AUTH: "1", DATA_DIR: DATA, ENV_FILE: "/nonexistent", LLM_PROFILE: process.env.LLM_PROFILE || "" },
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  return new Promise(r => srv.stdout.on("data", d => { if (String(d).includes('"listen"')) r(); }));
-}
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const ok = (cond, msg) => { console.log((cond ? "PASS " : "FAIL ") + msg); if (!cond) process.exitCode = 1; };
+const S = app(8791), startServer = () => S.start();
 
 await startServer();
 const browser = await chromium.launch();
@@ -61,7 +49,7 @@ await sleep(800);
 ok((await colText(A, "ja")).some(t => t.endsWith("次回は金曜日に決定")), "A sees B's edit");
 
 // disconnect: kill the server, type on A, restart, the line arrives
-srv.kill("SIGTERM");
+S.stop();
 await sleep(800);
 await A.click('.ed[data-lang="ja"] > .blk:last-child');
 await A.keyboard.type("オフライン中に書いた行");
@@ -84,158 +72,44 @@ ok(dl.suggestedFilename() === "議事録-ja.md" && md.startsWith("# 定例会議
 
 ok(!(await A.$("#btn-clear")), "there is no button to empty a tab");
 
-// inline formatting: Ctrl+B / I / Shift+X / ` / K (the portfolio editor's keys)
+// links: Ctrl+click opens in a new tab, a plain click only places the caret
 {
   const ed = '.ed[data-lang="ja"]';
-  const last = () => A.$(`${ed} > .blk:last-child`);
-  const raw = async () => (await (await last()).textContent()).replace(/\u00a0/g, " ");
-  async function freshLine() {
-    await (await last()).click();
-    await A.keyboard.press("End");
-    for (let i = 0; i < 3 && (await raw()).trim(); i++) await A.keyboard.press("Enter");
-  }
-  const sel = () => A.evaluate(() => String(getSelection()));
-  const left = async (n, shift = false) => { for (let i = 0; i < n; i++) await A.keyboard.press((shift ? "Shift+" : "") + "ArrowLeft"); };
-
-  await freshLine();
-  await A.keyboard.type("予算を確認する");
-  await left(5); await left(2, true);
-  ok(await sel() === "予算", "selected 予算");
-  await A.keyboard.press("Control+b");
-  ok(await raw() === "**予算**を確認する" && await sel() === "予算", "Ctrl+B wraps the selection, keeps it selected: " + await raw());
-  await A.keyboard.press("Control+b");
-  ok(await raw() === "予算を確認する", "Ctrl+B again unwraps: " + await raw());
-  await A.keyboard.press("Control+b");
-  await A.keyboard.press("End");
-  await A.keyboard.press("Control+i");
-  await A.keyboard.type("案");
-  ok(await raw() === "**予算**を確認する*案*", "Ctrl+I with no selection puts the caret between the markers: " + await raw());
-  await A.keyboard.press("Control+u");
-  ok(await raw() === "**予算**を確認する*案*", "Ctrl+U changes nothing");
-  const idBold = await (await last()).getAttribute("data-id");
-
-  await freshLine();
-  await A.keyboard.type("月曜日");
-  await left(3, true);
-  await A.keyboard.press("Control+Shift+x");
-  await A.keyboard.press("End");
-  await A.keyboard.type("水曜日に変更");
-  ok(await raw() === "~~月曜日~~水曜日に変更", "Ctrl+Shift+X strikes through: " + await raw());
-
-  await freshLine();
-  await A.keyboard.type("npm test を実行");
-  await left(4); await left(8, true);
-  await A.keyboard.press("Control+`");
-  ok(await raw() === "`npm test` を実行", "Ctrl+` makes code: " + await raw());
-
-  await freshLine();
-  await A.keyboard.type("議事録を見る");
-  await left(3); await left(3, true);
-  await A.keyboard.press("Control+k");
-  await A.keyboard.type("https://example.com");
-  ok(await raw() === "[議事録](https://example.com)を見る", "Ctrl+K makes a link, caret in the URL: " + await raw());
-
-  await freshLine();
-  await A.keyboard.type("- 項目");
-  await A.keyboard.press("Shift+Home");
-  await A.keyboard.press("Control+b");
-  ok(await raw() === "- **項目**", "the line marker is never wrapped: " + await raw());
-  await A.keyboard.press("End");
-  await A.keyboard.press("Enter");
-  await A.keyboard.press("Enter");          // leave the list
-  await sleep(800);
-
-  // display: off the active line the markers hide and the formatting shows; on it the markers show
-  const look = (p, id) => p.evaluate(([ed, id]) => {
-    const d = document.querySelector(`${ed} > .blk[data-id="${id}"]`);
-    if (!d) return null;
-    const st = d.querySelector("strong.il-strong"), em = d.querySelector("em.il-em"), im = d.querySelector(".im");
-    return { text: d.textContent, strong: st && st.textContent.replace(/\*/g, ""), em: em && em.textContent.replace(/\*/g, ""),
-      weight: st && getComputedStyle(st.childNodes[1].parentNode).fontWeight, markShown: im && getComputedStyle(im).display !== "none" };
-  }, [ed, id]);
-  const onA = await look(A, idBold);
-  ok(onA && onA.strong === "予算" && onA.em === "案" && Number(onA.weight) >= 600 && onA.markShown === false, "formatted display off the active line: " + JSON.stringify(onA));
-  const onB = await look(B, idBold);
-  ok(onB && onB.text === "**予算**を確認する*案*" && onB.strong === "予算", "the other page gets the raw Markdown and shows it formatted");
-  await A.click(`${ed} > .blk[data-id="${idBold}"]`);
-  await sleep(200);
-  ok((await look(A, idBold)).markShown === true, "markers show on the active line");
-  ok(await A.$eval(ed, e => !e.querySelector("b,i,u,font,span[style]")), "no browser rich-text markup in the editor");
-  const help = await A.textContent(".help");
-  ok(help.includes("ショートカット") && help.includes("Ctrl+B") || /Ctrl\s*\+\s*B/.test(help), "help lists the shortcuts");
-}
-
-// Ctrl+click on a [text](url) link opens it in a new tab; a plain click only places the caret
-{
-  const ed = '.ed[data-lang="ja"]';
-  const last = () => A.$(`${ed} > .blk:last-child`);
-  const raw = async () => (await (await last()).textContent()).replace(/\u00a0/g, " ");
-  await (await last()).click();
-  await A.keyboard.press("End");
-  for (let i = 0; i < 3 && (await raw()).trim(); i++) await A.keyboard.press("Enter");
   const ctrlClick = async q => { await A.keyboard.down("Control"); await A.mouse.click(q.x, q.y); await A.keyboard.up("Control"); };   // mouse.click has no modifiers option
+  const end = async () => { await A.click(`${ed} > .blk:last-child`); await A.keyboard.press("End"); await A.keyboard.press("Enter"); };
+  const mid = sel => A.$$eval(`${ed} ${sel}`, es => es.slice(-2).map(e => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }));
   const url = "http://127.0.0.1:8791/api/me?as=link";
+  await end();
   await A.keyboard.type(`資料は[こちら](${url})とメモ`);
-  const id = await (await last()).getAttribute("data-id");
-  // still the active, unrendered line: Ctrl+click on the link text works too
-  const linkText = () => A.$(`${ed} > .blk[data-id="${id}"]`);
-  const box = async () => (await linkText()).boundingBox();
-  const textPos = async needle => A.evaluate(([ed, id, needle]) => {
-    const d = document.querySelector(`${ed} > .blk[data-id="${id}"]`);
-    const w = document.createTreeWalker(d, NodeFilter.SHOW_TEXT);
-    for (let n; (n = w.nextNode());) {
-      const i = n.textContent.indexOf(needle);
-      if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }
-    }
-    return null;
-  }, [ed, id, needle]);
-  let pos = await textPos("ち");
+  let pos = (await mid(".il-link")).at(-1);
   let [pop] = await Promise.all([A.waitForEvent("popup", { timeout: 5000 }).catch(() => null), ctrlClick(pos)]);
   ok(pop && (await pop.waitForLoadState().then(() => pop.url())) === url, "Ctrl+click on a link in the line being edited opens it");
   if (pop) await pop.close();
-  await A.keyboard.press("End");
-  await A.keyboard.press("Enter");             // leave the line: it renders with the link styled
+  await end();
   await sleep(300);
-  ok(!!(await A.$(`${ed} > .blk[data-id="${id}"] .il-link[title]`)), "rendered link has a hint title");
-  pos = await textPos("こ");
+  pos = (await mid(".il-link")).at(-1);
   [pop] = await Promise.all([A.waitForEvent("popup", { timeout: 5000 }).catch(() => null), ctrlClick(pos)]);
-  ok(pop && (await pop.waitForLoadState().then(() => pop.url())) === url, "Ctrl+click on a rendered link opens it");
+  ok(pop && (await pop.waitForLoadState().then(() => pop.url())) === url, "and on another line");
   if (pop) await pop.close();
-  pos = await textPos("こ");
-  [pop] = await Promise.all([A.waitForEvent("popup", { timeout: 1500 }).catch(() => null), A.mouse.click(pos.x, pos.y)]);
-  ok(!pop && await A.evaluate(() => getSelection().isCollapsed), "plain click does not open the link");
-  pos = await textPos("メ");
-  [pop] = await Promise.all([A.waitForEvent("popup", { timeout: 1500 }).catch(() => null), ctrlClick(pos)]);
-  ok(!pop, "Ctrl+click outside the link opens nothing");
+  [pop] = await Promise.all([A.waitForEvent("popup", { timeout: 1000 }).catch(() => null), A.mouse.click(pos.x, pos.y)]);
+  ok(!pop && await A.evaluate(() => getSelection().isCollapsed), "a plain click does not open the link");
+  [pop] = await Promise.all([A.waitForEvent("popup", { timeout: 5000 }).catch(() => null), A.click(".bubble .bb-open")]);
+  ok(!!pop, "the address in the box at the link opens it (for touch screens)");
+  if (pop) await pop.close();
   // an address without https:// opens as https; a link inside bold works too
-  await (await last()).click();
-  await A.keyboard.press("End");
-  for (let i = 0; i < 3 && (await raw()).trim(); i++) await A.keyboard.press("Enter");
-  await A.keyboard.type(`**[太字の中](www.example.org/x)** と [省略](example.com)`);
-  const id3 = await (await last()).getAttribute("data-id");
-  await A.keyboard.press("Enter");
-  await sleep(300);
-  const pos3 = await A.evaluate(([ed, id]) => [...document.querySelector(`${ed} > .blk[data-id="${id}"]`).querySelectorAll(".il-link")]
-    .map(e => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }), [ed, id3]);
-  ok(pos3.length === 2, "a link inside bold renders as a link too");
+  await end();
+  await A.keyboard.type("**[太字の中](www.example.org/x)** と [省略](example.com)");
+  const p2 = await mid(".il-link");
   await A.evaluate(() => { window._open = window.open; window._opened = []; window.open = u => { window._opened.push(u); return null; }; });
-  await ctrlClick(pos3[1]);
-  await ctrlClick(pos3[0]);
-  const opened = await A.evaluate(() => { window.open = window._open; return window._opened; });
-  ok(JSON.stringify(opened) === JSON.stringify(["https://example.com/", "https://www.example.org/x"]), "Ctrl+click opens bare addresses as https, also inside bold: " + JSON.stringify(opened));
-  // only http(s) and mailto
-  await (await last()).click();
-  await A.keyboard.press("End");
-  for (let i = 0; i < 3 && (await raw()).trim(); i++) await A.keyboard.press("Enter");
-  await A.keyboard.type("[危険](javascript:alert(1))");
-  const id2 = await (await last()).getAttribute("data-id");
-  await A.keyboard.press("Enter");
-  await sleep(300);
-  const p2 = await A.evaluate(([ed, id]) => { const el = document.querySelector(`${ed} > .blk[data-id="${id}"]`); const r = el.getBoundingClientRect(); return { x: r.x + 40, y: r.y + r.height / 2 }; }, [ed, id2]);
+  await ctrlClick(p2[1]); await ctrlClick(p2[0]);
+  await end();
+  await A.keyboard.type("[危険](javascript:alert)");
   let dialog = false; A.once("dialog", d => { dialog = true; d.dismiss(); });
-  [pop] = await Promise.all([A.waitForEvent("popup", { timeout: 1500 }).catch(() => null), ctrlClick(p2)]);
-  ok(!pop && !dialog, "javascript: links are not opened");
-  ok((await A.textContent(".help")).includes("Ctrl+クリック"), "help mentions Ctrl+click");
+  await ctrlClick((await mid(".il-link")).at(-1));
+  const opened = await A.evaluate(() => { window.open = window._open; return window._opened; });
+  ok(JSON.stringify(opened) === JSON.stringify(["https://example.com/", "https://www.example.org/x"]) && !dialog, "bare addresses open as https, also inside bold; javascript: is not opened: " + JSON.stringify(opened));
+  ok(await until(async () => (await texts(A)).includes("[**太字の中**](www.example.org/x) と [省略](example.com)")), "stored as Markdown: " + JSON.stringify((await texts(A)).slice(-4)));
+  ok(await until(() => B.$$eval('.ed[data-lang="ja"] strong .il-link, .ed[data-lang="ja"] .il-link strong', e => e.length > 0)), "B sees it formatted");
 }
 
 // theme switch: the OS setting when the page opens (no saved choice), the saved choice after a flip
@@ -272,16 +146,16 @@ ok(!(await A.$("#btn-clear")), "there is no button to empty a tab");
 {
   const page = async locale => { const c = await browser.newContext({ locale }); const p = await c.newPage(); p.on("pageerror", e => errs.push(String(e))); await p.goto("http://127.0.0.1:8791/?as=dave#all"); await p.waitForSelector("#summary b"); return [c, p]; };
   const ui = p => p.evaluate(() => ({ lang: document.documentElement.lang, title: document.title, all: document.querySelector('[data-view="all"]').textContent,
-    exp: document.getElementById("btn-export").textContent, help: document.querySelector(".help h2").textContent, sum: document.getElementById("summary").textContent,
+    exp: document.getElementById("btn-export").textContent, help: document.querySelector(".help h2").textContent, bold: document.querySelector(".tb-bold").title, sum: document.getElementById("summary").textContent,
     dark: document.querySelector('#opt-theme [data-i18n]').textContent, sel: document.getElementById("opt-ui").value }));
   let [c, p] = await page("en-US");
   let u = await ui(p);
-  ok(u.lang === "en" && u.title.endsWith("Trilingual Minutes") && u.all === "All three" && u.exp === "Save as Markdown" && u.help === "Writing" && /lines/.test(u.sum) && u.dark === "Dark" && u.sel === "en", "English browser: English UI " + JSON.stringify(u));
+  ok(u.lang === "en" && u.title.endsWith("Trilingual Minutes") && u.all === "All three" && u.exp === "Save as Markdown" && u.help === "Basics" && u.bold.startsWith("Bold") && /lines/.test(u.sum) && u.dark === "Dark" && u.sel === "en", "English browser: English UI " + JSON.stringify(u));
   const enHelp = await p.textContent(".help");
-  ok(!/[\u3040-\u30ff]/.test(enHelp) && enHelp.includes("Shortcuts") && enHelp.includes(" (Ctrl+B)"), "English help has no Japanese left");
+  ok(!/[\u3040-\u30ff]/.test(enHelp) && enHelp.includes("Shortcuts") && /Ctrl\s*\+\s*B/.test(enHelp), "English help has no Japanese left");
   await p.selectOption("#opt-ui", "zh");
   u = await ui(p);
-  ok(u.lang === "zh-Hans" && u.title.endsWith("三语会议纪要") && u.all === "三语并列" && u.help === "写法" && /行/.test(u.sum) && u.dark === "深色", "switch to Chinese without reload " + JSON.stringify(u));
+  ok(u.lang === "zh-Hans" && u.title.endsWith("三语会议纪要") && u.all === "三语并列" && u.help === "使用方法" && u.bold.startsWith("粗体") && /行/.test(u.sum) && u.dark === "深色", "switch to Chinese without reload " + JSON.stringify(u));
   await p.reload(); await p.waitForSelector("#summary b");
   ok((await ui(p)).sel === "zh" && (await ui(p)).all === "三语并列", "Chinese choice kept after reload");
   ok((await p.textContent("#btn-hist")).includes("版本历史"), "buttons follow the UI language");
@@ -290,7 +164,7 @@ ok(!(await A.$("#btn-clear")), "there is no button to empty a tab");
   ok((await ui(p)).title.endsWith("三语会议纪要"), "Chinese browser: Chinese UI");
   await c.close();
   [c, p] = await page("ja-JP");
-  ok((await ui(p)).title.endsWith("三言語議事録") && (await ui(p)).help === "書き方", "Japanese browser: Japanese UI");
+  ok((await ui(p)).title.endsWith("三言語議事録") && (await ui(p)).help === "使い方", "Japanese browser: Japanese UI");
   await c.close();
   [c, p] = await page("fr-FR");
   ok((await ui(p)).title.endsWith("Trilingual Minutes"), "other languages fall back to English");
@@ -299,4 +173,4 @@ ok(!(await A.$("#btn-clear")), "there is no button to empty a tab");
 
 ok(!errs.length, "no page errors " + errs.join(" | "));
 await browser.close();
-srv.kill("SIGTERM");
+S.stop();
